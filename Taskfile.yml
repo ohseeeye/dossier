@@ -1,0 +1,73 @@
+# https://taskfile.dev
+
+version: "3"
+
+dotenv: ['.env']
+
+vars:
+  IMAGE: '{{.IMAGE | default ""}}'
+  TAG: '{{.TAG | default "latest"}}'
+
+tasks:
+  test:
+    desc: Run all tests with the race detector
+    dir: .
+    cmd: go test -race ./...
+
+  lint:
+    desc: Run go vet and verify gofmt formatting
+    dir: .
+    cmds:
+      - go vet ./...
+      - |
+        unformatted=$(gofmt -l .)
+        if [ -n "$unformatted" ]; then
+          echo "Unformatted Go files:"
+          echo "$unformatted"
+          exit 1
+        fi
+
+  lint:docker:
+    desc: Run golangci-lint inside a Docker container
+    dir: .
+    cmd: >-
+      docker run --rm
+      -v {{.ROOT_DIR}}:/workspace
+      -w /workspace
+      -e GOFLAGS=-buildvcs=false
+      -e GOLANGCI_LINT_CACHE=/tmp/.golangci-lint-cache
+      golangci/golangci-lint:v2.10.1
+      golangci-lint run ./...
+
+  check:
+    desc: Run all checks (lint + test)
+    cmds:
+      - task: lint
+      - task: test
+
+  build:
+    desc: Build the local dossier CLI binary
+    dir: .
+    cmd: go build -o ./dossier ./cmd/dossier
+
+  docker:build:
+    desc: Build the linux/amd64 container image locally
+    dir: .
+    cmd: >-
+      docker buildx build
+      --platform linux/amd64
+      -t {{.IMAGE | default "dossier"}}:{{.TAG}}
+      --load
+      .
+
+  docker:push:
+    desc: Build and push the linux/amd64 container image (reads IMAGE from .env or CLI)
+    dir: .
+    requires:
+      vars: [IMAGE]
+    cmd: >-
+      docker buildx build
+      --platform linux/amd64
+      -t {{.IMAGE}}:{{.TAG}}
+      --push
+      .

@@ -1,0 +1,11 @@
+.git
+.gitignore
+.DS_Store
+.idea
+.env
+.env.local
+dossier
+bin/
+examples/
+*.test
+*.out

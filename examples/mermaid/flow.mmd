@@ -1,0 +1,23 @@
+flowchart LR
+    subgraph Author["Author / AI Agent"]
+        F["Local File or Directory\n(.md, .mmd, .html, images)"]
+        CLI["dossier push"]
+        F --> CLI
+    end
+
+    subgraph Registry["Any OCI Registry (Docker Hub, GHCR, Zot, ...)"]
+        M["OCI 1.1 Manifest\nartifactType: dossier.artifact.v1\nconfig: empty.v1+json"]
+        B["Single Content Blob\n(raw file or deterministic .tar.gz)"]
+        M --> B
+    end
+
+    subgraph Viewer["dossier preview / serve"]
+        RR["OCI Layer Loader\n(tar.gz stream + cache, zip range reads)"]
+        RN["Smart Renderers\n(goldmark, Mermaid, sandboxed iframe, image)"]
+        RR --> RN
+    end
+
+    CLI -- "PushBlob + PushManifest\n(tagged or digest-only)" --> M
+    M -- "FetchManifest" --> RR
+    B -. "GetBlobRange" .-> RR
+    RN --> User["Recipient Browser\nshare.example.com/docker.io/user/repo:tag"]

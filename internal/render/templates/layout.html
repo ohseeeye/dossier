@@ -1,0 +1,708 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{.Title}} · dossier</title>
+  <style>
+    :root {
+      --bg: #ffffff;
+      --bg-subtle: #f6f8fa;
+      --bg-elevated: #ffffff;
+      --border: #d0d7de;
+      --text: #1f2328;
+      --text-muted: #656d76;
+      --accent: #0969da;
+      --accent-soft: rgba(9, 105, 218, 0.1);
+      --code-bg: #f6f8fa;
+      --diff-add-bg: #dafbe1;
+      --diff-del-bg: #ffebe9;
+      --diff-hunk-bg: #ddf4ff;
+      --checker-a: #f0f0f0;
+      --checker-b: #ffffff;
+      --topbar-h: 48px;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0d1117;
+        --bg-subtle: #161b22;
+        --bg-elevated: #1c2128;
+        --border: #30363d;
+        --text: #e6edf3;
+        --text-muted: #8b949e;
+        --accent: #58a6ff;
+        --accent-soft: rgba(88, 166, 255, 0.14);
+        --code-bg: #161b22;
+        --diff-add-bg: rgba(46, 160, 67, 0.2);
+        --diff-del-bg: rgba(248, 81, 73, 0.2);
+        --diff-hunk-bg: rgba(56, 139, 253, 0.2);
+        --checker-a: #1c2128;
+        --checker-b: #161b22;
+      }
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      font-size: 15px;
+      line-height: 1.6;
+    }
+
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      height: var(--topbar-h);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 0 16px;
+      background: var(--bg-subtle);
+      border-bottom: 1px solid var(--border);
+    }
+    .topbar-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+    .brand {
+      font-weight: 700;
+      font-size: 14px;
+      color: var(--text);
+      letter-spacing: -0.02em;
+      white-space: nowrap;
+    }
+    .brand:hover { text-decoration: none; color: var(--accent); }
+    .sep { color: var(--text-muted); }
+    .ref-pill {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      color: var(--text-muted);
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 2px 8px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: 48vw;
+    }
+    .badge {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      white-space: nowrap;
+    }
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 5px 10px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text);
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .btn:hover {
+      background: var(--bg-elevated);
+      border-color: var(--accent);
+      text-decoration: none;
+    }
+
+    .shell {
+      display: flex;
+      min-height: calc(100vh - var(--topbar-h));
+    }
+    .sidebar {
+      width: 248px;
+      flex-shrink: 0;
+      background: var(--bg-subtle);
+      border-right: 1px solid var(--border);
+      padding: 12px 8px;
+      overflow-y: auto;
+    }
+    .sidebar-title {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-muted);
+      padding: 4px 10px 8px;
+    }
+    .sidebar-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+    }
+    .sidebar-list a {
+      display: block;
+      padding: 5px 10px;
+      border-radius: 6px;
+      font-size: 13px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      color: var(--text);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .sidebar-list a:hover {
+      background: var(--bg-elevated);
+      text-decoration: none;
+    }
+    .sidebar-list a.active {
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    .main {
+      flex: 1;
+      min-width: 0;
+      padding: 28px 32px 48px;
+    }
+    .main.full-bleed {
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      height: calc(100vh - var(--topbar-h));
+    }
+
+    /* Markdown styling */
+    .markdown-body {
+      max-width: 860px;
+      margin: 0 auto;
+    }
+    .markdown-body h1, .markdown-body h2, .markdown-body h3, .markdown-body h4 {
+      margin-top: 1.5em;
+      margin-bottom: 0.5em;
+      line-height: 1.25;
+      font-weight: 600;
+    }
+    .markdown-body h1 { font-size: 2em; padding-bottom: 0.3em; border-bottom: 1px solid var(--border); }
+    .markdown-body h2 { font-size: 1.5em; padding-bottom: 0.25em; border-bottom: 1px solid var(--border); }
+    .markdown-body p { margin: 0 0 1em; }
+    .markdown-body img { max-width: 100%; height: auto; border-radius: 6px; }
+    .markdown-body code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.88em;
+      background: var(--code-bg);
+      padding: 0.15em 0.4em;
+      border-radius: 4px;
+    }
+    .markdown-body pre {
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px 16px;
+      overflow-x: auto;
+      line-height: 1.45;
+    }
+    .markdown-body pre code {
+      background: transparent;
+      padding: 0;
+      font-size: 13px;
+    }
+    .markdown-body blockquote {
+      margin: 0 0 1em;
+      padding: 0 1em;
+      color: var(--text-muted);
+      border-left: 3px solid var(--border);
+    }
+    .markdown-body table {
+      border-collapse: collapse;
+      width: 100%;
+      margin-bottom: 1em;
+      display: block;
+      overflow-x: auto;
+    }
+    .markdown-body th, .markdown-body td {
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      text-align: left;
+    }
+    .markdown-body th { background: var(--bg-subtle); font-weight: 600; }
+    .markdown-body hr { border: 0; border-top: 1px solid var(--border); margin: 24px 0; }
+
+    /* Mermaid viewer */
+    .mermaid-stage {
+      width: 100%;
+      margin: 0 auto;
+    }
+    .mermaid-toolbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+    .mermaid-controls {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .zoom-label {
+      min-width: 48px;
+      text-align: center;
+      font-size: 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      color: var(--text-muted);
+    }
+    .mermaid-block {
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 24px;
+      margin: 16px 0;
+      overflow: auto;
+    }
+    .mermaid-stage .mermaid-block {
+      margin: 0;
+      padding: 32px;
+      min-height: calc(100vh - var(--topbar-h) - 116px);
+      display: grid;
+      place-items: center;
+      cursor: grab;
+    }
+    .mermaid-stage .mermaid-block.dragging {
+      cursor: grabbing;
+      user-select: none;
+    }
+    .mermaid {
+      display: inline-block;
+      min-width: 100%;
+    }
+    .mermaid svg {
+      display: block;
+      margin: 0 auto;
+      max-width: none !important;
+      height: auto;
+    }
+    .mermaid-source {
+      margin-top: 16px;
+      display: none;
+    }
+    .mermaid-source.open { display: block; }
+    .mermaid-source pre {
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 16px;
+      overflow-x: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 13px;
+    }
+
+    /* HTML sandboxed iframe */
+    .html-frame {
+      width: 100%;
+      height: 100%;
+      border: 0;
+      background: #ffffff;
+    }
+
+    /* Image viewer */
+    .image-stage {
+      max-width: 1080px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+    }
+    .image-frame {
+      padding: 20px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background-image:
+        linear-gradient(45deg, var(--checker-a) 25%, transparent 25%),
+        linear-gradient(-45deg, var(--checker-a) 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, var(--checker-a) 75%),
+        linear-gradient(-45deg, transparent 75%, var(--checker-a) 75%);
+      background-size: 20px 20px;
+      background-position: 0 0, 0 10px, 10px -10px, -10px 0px;
+      background-color: var(--checker-b);
+      max-width: 100%;
+    }
+    .image-frame img {
+      display: block;
+      max-width: 100%;
+      max-height: 78vh;
+      height: auto;
+    }
+    .meta-caption {
+      font-size: 13px;
+      color: var(--text-muted);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+
+    /* Code viewer */
+    .code-card {
+      max-width: 1080px;
+      margin: 0 auto;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .code-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 14px;
+      background: var(--bg-subtle);
+      border-bottom: 1px solid var(--border);
+      font-size: 13px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    .code-table-wrap { overflow-x: auto; }
+    .code-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .code-table td { padding: 0 12px; vertical-align: top; }
+    .code-table .ln {
+      width: 1%;
+      min-width: 44px;
+      text-align: right;
+      color: var(--text-muted);
+      user-select: none;
+      border-right: 1px solid var(--border);
+      background: var(--bg-subtle);
+    }
+    .code-table .lc { white-space: pre; }
+    .code-table tr.diff-add td.lc { background: var(--diff-add-bg); }
+    .code-table tr.diff-del td.lc { background: var(--diff-del-bg); }
+    .code-table tr.diff-hunk td.lc { background: var(--diff-hunk-bg); color: var(--accent); }
+
+    /* Directory listing */
+    .dir-card {
+      max-width: 920px;
+      margin: 0 auto;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .dir-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 14px;
+    }
+    .dir-table th, .dir-table td {
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+    }
+    .dir-table tr:last-child td { border-bottom: 0; }
+    .dir-table th {
+      background: var(--bg-subtle);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .dir-table .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 13px;
+    }
+    .dir-table .muted { color: var(--text-muted); }
+
+    /* Binary download card */
+    .binary-card {
+      max-width: 560px;
+      margin: 48px auto;
+      padding: 28px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--bg-subtle);
+      text-align: center;
+    }
+
+    @media (max-width: 800px) {
+      .sidebar { display: none; }
+      .main { padding: 20px 16px; }
+      .ref-pill { max-width: 34vw; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <a class="brand" href="/">dossier</a>
+      <span class="sep">/</span>
+      <span class="ref-pill" title="{{if .Meta.DigestRef}}{{.Meta.DigestRef}}{{else}}{{.Meta.Ref}}{{end}}">{{.Meta.Ref}}</span>
+      {{if .Meta.IsLocal}}<span class="badge">local</span>{{end}}
+    </div>
+    <div class="topbar-actions">
+      {{if gt (len .SidebarFiles) 1}}
+        <a class="btn" href="{{.FilesURL}}">Files ({{len .SidebarFiles}})</a>
+      {{end}}
+      {{if .RawURL}}
+        <a class="btn" href="{{.RawURL}}" target="_blank" rel="noopener">Raw</a>
+      {{end}}
+      {{if .PullCommand}}
+        <button class="btn" type="button" id="copy-pull-btn" data-cmd="{{.PullCommand}}">Copy pull</button>
+      {{end}}
+    </div>
+  </header>
+
+  <div class="shell">
+    {{if .ShowSidebar}}
+    <aside class="sidebar">
+      <div class="sidebar-title">Files</div>
+      <ul class="sidebar-list">
+        {{range .SidebarFiles}}
+        <li><a href="{{.URL}}" class="{{if .Active}}active{{end}}" title="{{.Path}}">{{.Path}}</a></li>
+        {{end}}
+      </ul>
+    </aside>
+    {{end}}
+
+    <main class="main{{if .FullBleed}} full-bleed{{end}}">
+      {{if eq .Kind "markdown"}}
+        <article class="markdown-body">{{.MarkdownHTML}}</article>
+
+      {{else if eq .Kind "mermaid"}}
+        <div class="mermaid-stage">
+          <div class="mermaid-toolbar">
+            <span class="meta-caption">{{.CurrentPath}}</span>
+            <div class="mermaid-controls">
+              <button class="btn" type="button" id="mmd-zoom-out" title="Zoom out">−</button>
+              <span class="zoom-label" id="mmd-zoom-label">100%</span>
+              <button class="btn" type="button" id="mmd-zoom-in" title="Zoom in">+</button>
+              <button class="btn" type="button" id="mmd-zoom-fit" title="Fit to width">Fit</button>
+              <button class="btn" type="button" id="mmd-zoom-reset" title="Actual size (100%)">100%</button>
+              <button class="btn" type="button" id="toggle-mmd-src">Toggle source</button>
+            </div>
+          </div>
+          <div class="mermaid-block" id="mmd-canvas">
+            <div class="mermaid">{{.MermaidSrc}}</div>
+          </div>
+          <div class="mermaid-source" id="mmd-source">
+            <pre><code>{{.MermaidSrc}}</code></pre>
+          </div>
+        </div>
+
+      {{else if eq .Kind "html"}}
+        <iframe
+          class="html-frame"
+          sandbox="allow-scripts allow-forms allow-popups"
+          src="{{.RawURL}}"
+          title="{{.CurrentPath}}">
+        </iframe>
+
+      {{else if eq .Kind "image"}}
+        <div class="image-stage">
+          <div class="image-frame">
+            <img src="{{.RawURL}}" alt="{{.CurrentPath}}">
+          </div>
+          <div class="meta-caption">{{.CurrentPath}} · {{.FileEntry.MediaType}}</div>
+        </div>
+
+      {{else if eq .Kind "code"}}
+        <div class="code-card">
+          <div class="code-header">
+            <span>{{.CurrentPath}}</span>
+            <button class="btn" type="button" id="copy-code-btn">Copy</button>
+          </div>
+          <div class="code-table-wrap">
+            <table class="code-table">
+              <tbody>
+                {{range .CodeLines}}
+                <tr class="{{.Class}}">
+                  <td class="ln">{{.Number}}</td>
+                  <td class="lc">{{.Text}}</td>
+                </tr>
+                {{end}}
+              </tbody>
+            </table>
+          </div>
+          <textarea id="raw-code-payload" style="display:none">{{.CodeText}}</textarea>
+        </div>
+
+      {{else if eq .Kind "dir"}}
+        <div class="dir-card">
+          <table class="dir-table">
+            <thead>
+              <tr>
+                <th>Path</th>
+                <th>Type</th>
+                <th>Size</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {{range .DirEntries}}
+              <tr>
+                <td class="mono"><a href="{{.ViewURL}}">{{.Path}}</a></td>
+                <td class="mono muted">{{.MediaType}}</td>
+                <td class="mono muted">{{.Size}}</td>
+                <td><a class="btn" href="{{.RawURL}}">Raw</a></td>
+              </tr>
+              {{end}}
+            </tbody>
+          </table>
+        </div>
+
+      {{else}}
+        <div class="binary-card">
+          <h3 style="margin-top:0">{{.CurrentPath}}</h3>
+          <p class="meta-caption">{{.FileEntry.MediaType}}</p>
+          <a class="btn" href="{{.RawURL}}" download>Download file</a>
+        </div>
+      {{end}}
+    </main>
+  </div>
+
+  <script>
+    const copyPull = document.getElementById('copy-pull-btn');
+    if (copyPull) {
+      copyPull.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(copyPull.dataset.cmd);
+          const prev = copyPull.textContent;
+          copyPull.textContent = 'Copied!';
+          setTimeout(() => { copyPull.textContent = prev; }, 1500);
+        } catch {}
+      });
+    }
+    const copyCode = document.getElementById('copy-code-btn');
+    if (copyCode) {
+      copyCode.addEventListener('click', async () => {
+        const payload = document.getElementById('raw-code-payload');
+        if (!payload) return;
+        try {
+          await navigator.clipboard.writeText(payload.value);
+          copyCode.textContent = 'Copied!';
+          setTimeout(() => { copyCode.textContent = 'Copy'; }, 1500);
+        } catch {}
+      });
+    }
+    const toggleSrc = document.getElementById('toggle-mmd-src');
+    if (toggleSrc) {
+      toggleSrc.addEventListener('click', () => {
+        const el = document.getElementById('mmd-source');
+        if (el) el.classList.toggle('open');
+      });
+    }
+  </script>
+  {{if .HasMermaid}}
+  <script type="module">
+    import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
+    const isDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: isDark ? 'dark' : 'default',
+      securityLevel: 'strict',
+      flowchart: { useMaxWidth: false, padding: 16 },
+      sequence: { useMaxWidth: false },
+      gantt: { useMaxWidth: false },
+      journey: { useMaxWidth: false },
+      class: { useMaxWidth: false },
+      state: { useMaxWidth: false },
+      er: { useMaxWidth: false }
+    });
+
+    await mermaid.run();
+
+    const getNaturalWidth = (svg) => {
+      const vb = svg.viewBox && svg.viewBox.baseVal;
+      if (vb && vb.width > 0) return vb.width;
+      const rect = svg.getBoundingClientRect();
+      return rect.width || 800;
+    };
+
+    const canvas = document.getElementById('mmd-canvas');
+    if (canvas) {
+      const svg = canvas.querySelector('svg');
+      const label = document.getElementById('mmd-zoom-label');
+      if (svg) {
+        const naturalW = getNaturalWidth(svg);
+        let scale = 1;
+
+        const applyScale = (next) => {
+          scale = Math.max(0.25, Math.min(4, next));
+          svg.style.width = Math.round(naturalW * scale) + 'px';
+          svg.removeAttribute('width');
+          svg.removeAttribute('height');
+          if (label) label.textContent = Math.round(scale * 100) + '%';
+        };
+
+        const fitWidth = () => {
+          const avail = Math.max(320, canvas.clientWidth - 64);
+          return Math.min(2.0, avail / naturalW);
+        };
+
+        // Start at a crisp, readable scale: fit the canvas if it stays legible,
+        // otherwise keep at least 90% natural size so text stays sharp.
+        const initialFit = fitWidth();
+        applyScale(initialFit < 0.85 ? 1.0 : initialFit);
+
+        document.getElementById('mmd-zoom-in')?.addEventListener('click', () => applyScale(scale * 1.25));
+        document.getElementById('mmd-zoom-out')?.addEventListener('click', () => applyScale(scale / 1.25));
+        document.getElementById('mmd-zoom-fit')?.addEventListener('click', () => applyScale(fitWidth()));
+        document.getElementById('mmd-zoom-reset')?.addEventListener('click', () => applyScale(1.0));
+
+        // Drag-to-pan on the standalone diagram canvas.
+        let dragging = false, startX = 0, startY = 0, scrollL = 0, scrollT = 0;
+        canvas.addEventListener('mousedown', (e) => {
+          dragging = true;
+          canvas.classList.add('dragging');
+          startX = e.clientX;
+          startY = e.clientY;
+          scrollL = canvas.scrollLeft;
+          scrollT = canvas.scrollTop;
+        });
+        window.addEventListener('mousemove', (e) => {
+          if (!dragging) return;
+          canvas.scrollLeft = scrollL - (e.clientX - startX);
+          canvas.scrollTop = scrollT - (e.clientY - startY);
+        });
+        window.addEventListener('mouseup', () => {
+          dragging = false;
+          canvas.classList.remove('dragging');
+        });
+      }
+    } else {
+      // Inline Mermaid blocks inside Markdown: ensure crisp, readable sizing.
+      document.querySelectorAll('.markdown-body .mermaid-block svg').forEach((svg) => {
+        const block = svg.closest('.mermaid-block');
+        if (!block) return;
+        const naturalW = getNaturalWidth(svg);
+        const avail = Math.max(320, block.clientWidth - 48);
+        const targetW = naturalW <= avail ? Math.min(avail, Math.round(naturalW * 1.15)) : Math.max(avail, Math.round(naturalW * 0.9));
+        svg.style.width = targetW + 'px';
+        svg.removeAttribute('width');
+        svg.removeAttribute('height');
+      });
+    }
+  </script>
+  {{end}}
+</body>
+</html>

@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dossier Interactive HTML Demo</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app">
+    <header class="hero">
+      <span class="tag">OCI 1.1 HTML BUNDLE</span>
+      <h1>Interactive Artifact Playground</h1>
+      <p>This multi-file web app (<code>index.html</code> + <code>style.css</code> + <code>app.js</code>) was packed into a single deterministic <code>tar.gz</code> OCI layer, pushed to Docker Hub, and rendered inside a sandboxed iframe.</p>
+    </header>
+
+    <section class="panel">
+      <div class="tabs" role="tablist">
+        <button class="tab active" data-mode="markdown">Markdown Bundle</button>
+        <button class="tab" data-mode="mermaid">Mermaid Diagram</button>
+        <button class="tab" data-mode="html">HTML App</button>
+        <button class="tab" data-mode="image">Image Blob</button>
+      </div>
+      <div class="inspector">
+        <div class="kv"><span>Artifact Type</span><code id="artifact-type"></code></div>
+        <div class="kv"><span>Config MediaType</span><code>application/vnd.oci.empty.v1+json</code></div>
+        <div class="kv"><span>Layer MediaType</span><code id="layer-type"></code></div>
+        <div class="kv"><span>How Viewer Renders It</span><span id="render-note"></span></div>
+      </div>
+    </section>
+
+    <section class="panel counter-panel">
+      <div>
+        <strong>Interactive JS Check</strong>
+        <p class="sub">Scripts run inside an opaque sandboxed origin while relative CSS/JS assets load cleanly from <code>/_raw/</code>.</p>
+      </div>
+      <div class="controls">
+        <button id="dec-btn" type="button">−</button>
+        <span id="count">0</span>
+        <button id="inc-btn" type="button">+</button>
+      </div>
+    </section>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>
