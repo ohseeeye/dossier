@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/ohseeeye/dossier/internal/artifact"
+	"github.com/ohseeeye/dossier/internal/config"
 	"github.com/ohseeeye/dossier/internal/server"
 	"github.com/ohseeeye/oci/pkg/ociref"
 )
@@ -50,6 +51,8 @@ func run(args []string) error {
 		return runViewer("preview", args[1:])
 	case "serve":
 		return runViewer("serve", args[1:])
+	case "config":
+		return runConfig(args[1:])
 	case "version", "--version", "-v":
 		fmt.Printf("dossier %s\n", version)
 		return nil
@@ -73,6 +76,7 @@ Commands:
   pull     Pull and extract an OCI artifact to a local directory
   preview  Start a local web viewer for a local path, OCI ref, or any ref URL
   serve    Run the HTTP viewer server (Cloud Run / $PORT and split-origin ready)
+  config   View or update CLI defaults (~/.config/dossier/config.json)
   version  Print the dossier CLI version
 
 Supported content types (auto-rendered):
@@ -80,24 +84,30 @@ Supported content types (auto-rendered):
   Mermaid (.mmd/.mermaid), HTML (.html or directory with index.html),
   Images (PNG/JPEG/GIF/WebP/SVG/AVIF), Code & Diffs, and Directory Explorer.
 
+Configuration precedence: CLI flags > environment variables > ~/.config/dossier/config.json > defaults
+
 Environment variables:
   DOSSIER_DEFAULT_REPO       Default repository when [ref] is omitted on push
                              (e.g. "youruser/dossier" or "ghcr.io/org/dossiers")
-  DOSSIER_BASE_URL           Viewer base URL for printing shareable links
-                             (e.g. "https://dossier.example.com")
+  DOSSIER_DEFAULT_REGISTRY   Default registry when omitted from refs (default "docker.io")
+  DOSSIER_BASE_URL           Viewer base URL printed after push (default "%s")
+  DOSSIER_CONFIG             Override config file path (default ~/.config/dossier/config.json)
   DOSSIER_UI_ORIGIN          Public UI origin for two-domain split-origin serve
   DOSSIER_RAW_ORIGIN         Dedicated raw content origin for split-origin serve
   DOSSIER_BLOCK_PRIVATE_IPS  Block private/loopback/metadata registry IPs (true/false)
 
 Examples:
-  dossier push ./report youruser/dossier:q4-report
-  dossier push --json ./report                     # uses DOSSIER_DEFAULT_REPO
-  cat diagram.mmd | dossier push - --name flow.mmd youruser/dossier:flow
+  dossier config set default-repo youruser/dossier
+  dossier push ./report                            # uses default-repo + auto-tag
+  dossier push --tag q4-report ./report            # uses default-repo + explicit tag
+  dossier push ./report youruser/dossier:q4-report # explicit repo + tag
+  dossier push --json ./report                     # machine-readable JSON for AI agents
+  cat diagram.mmd | dossier push - --name flow.mmd
   dossier pull youruser/dossier:q4-report ./out
   dossier preview --open ./report
 
 Run "dossier <command> -h" for command-specific flags and examples.
-`)
+`, config.DefaultBaseURL)
 }
 
 type pushJSONOutput struct {
@@ -115,13 +125,18 @@ type pushJSONOutput struct {
 }
 
 func runPush(args []string) error {
+	resolvedCfg, err := config.Resolve()
+	if err != nil {
+		return err
+	}
+
 	fs := flag.NewFlagSet("push", flag.ContinueOnError)
 	entrypoint := fs.String("entrypoint", "", "explicit entrypoint path inside a directory bundle (e.g. docs/intro.md)")
 	title := fs.String("title", "", "artifact title annotation")
-	tagFlag := fs.String("tag", "", "override or specify tag (useful with DOSSIER_DEFAULT_REPO)")
+	tagFlag := fs.String("tag", "", "override or specify tag (useful with default-repo)")
 	tagless := fs.Bool("tagless", false, "push tagless by digest only (omit auto-generated tag)")
 	stdinName := fs.String("name", "", "filename when reading from stdin \"-\" (e.g. diagram.mmd or report.md)")
-	baseURL := fs.String("base-url", os.Getenv("DOSSIER_BASE_URL"), "viewer base URL for share links (env DOSSIER_BASE_URL)")
+	baseURL := fs.String("base-url", resolvedCfg.BaseURL, "viewer base URL for share links (env DOSSIER_BASE_URL or config)")
 	jsonOut := fs.Bool("json", false, "emit machine-readable JSON output")
 	insecure := fs.Bool("insecure", false, "use plain HTTP for non-localhost registries")
 	fs.Usage = func() {
@@ -130,8 +145,9 @@ func runPush(args []string) error {
 Pack a local file, directory (as deterministic tar.gz), or stdin ("-") into an
 OCI 1.1 artifact (artifactType: %s) and push it to an OCI registry.
 
-If [ref] is omitted, DOSSIER_DEFAULT_REPO is used and a unique tag is generated
-unless --tag or --tagless is passed. If no registry host is given, docker.io is assumed.
+If [ref] is omitted, default-repo (DOSSIER_DEFAULT_REPO or ~/.config/dossier/config.json)
+is used and a unique tag is generated unless --tag or --tagless is passed.
+If no registry host is given, default-registry (default docker.io) is assumed.
 
 Flags:
 `, artifact.ArtifactType)
@@ -139,10 +155,10 @@ Flags:
 		fmt.Fprintf(os.Stderr, `
 Examples:
   dossier push ./docs youruser/dossier:design-v1
-  dossier push --json ./docs
-  dossier push --tag my-doc --json ./report.md
-  cat arch.mmd | dossier push - --name arch.mmd youruser/dossier:arch
-  dossier push ./diagram.mmd ghcr.io/youruser/diagrams   # tagless digest push
+  dossier push ./docs                                   # uses default-repo + auto-tag
+  dossier push --tag design-v1 --json ./docs            # uses default-repo + explicit tag
+  cat arch.mmd | dossier push - --name arch.mmd         # stdin + default-repo
+  dossier push ./diagram.mmd ghcr.io/youruser/diagrams  # explicit tagless digest push
 `)
 	}
 	if err := fs.Parse(args); err != nil {
@@ -153,7 +169,7 @@ Examples:
 	}
 	if fs.NArg() < 1 || fs.NArg() > 2 {
 		fs.Usage()
-		return errors.New("push requires <path|-> and an optional [ref] (or DOSSIER_DEFAULT_REPO)")
+		return errors.New("push requires <path|-> and an optional [ref]")
 	}
 	if *tagFlag != "" && *tagless {
 		return errors.New("--tag and --tagless cannot be used together")
@@ -179,15 +195,14 @@ Examples:
 	if fs.NArg() == 2 {
 		refStr = fs.Arg(1)
 	} else {
-		refStr = strings.TrimSpace(os.Getenv("DOSSIER_DEFAULT_REPO"))
+		refStr = resolvedCfg.DefaultRepo
 		if refStr == "" {
-			fs.Usage()
-			return errors.New("no target reference given and DOSSIER_DEFAULT_REPO is not set")
+			return errors.New(`no target reference given; pass <registry/repo[:tag]> or set a default with "dossier config set default-repo <repo>" (or DOSSIER_DEFAULT_REPO)`)
 		}
 		usedDefaultRepo = true
 	}
 
-	ref, err := resolvePushRef(refStr, srcPath, *tagFlag, *tagless, usedDefaultRepo)
+	ref, err := resolvePushRef(refStr, resolvedCfg.DefaultRegistry, srcPath, *tagFlag, *tagless, usedDefaultRepo)
 	if err != nil {
 		return err
 	}
@@ -233,19 +248,19 @@ Examples:
 		return enc.Encode(payload)
 	}
 
+	if shareURL != "" {
+		fmt.Printf("%s\n\n", shareURL)
+	}
 	if ref.Tag != "" {
 		fmt.Printf("Pushed:    %s\n", ref)
 	} else {
 		fmt.Printf("Pushed:    (tagless)\n")
 	}
 	fmt.Printf("Digest:    %s\n", res.DigestRef)
-	fmt.Printf("MediaType: %s (%d bytes, %d file(s))\n", res.MediaType, res.BlobSize, res.FileCount)
-	if shareURL != "" {
-		fmt.Printf("URL:       %s\n", shareURL)
-	}
 	if digestURL != "" && digestURL != shareURL {
 		fmt.Printf("DigestURL: %s\n", digestURL)
 	}
+	fmt.Printf("MediaType: %s (%d bytes, %d file(s))\n", res.MediaType, res.BlobSize, res.FileCount)
 	if ref.Tag != "" {
 		fmt.Printf("Preview:   dossier preview %s\n", shortRef(ref))
 	} else {
@@ -293,7 +308,12 @@ Examples:
 		return errors.New("pull requires <ref> and an optional [dest-dir]")
 	}
 
-	ref, err := artifact.ParseRef(fs.Arg(0))
+	resolvedCfg, err := config.Resolve()
+	if err != nil {
+		return err
+	}
+
+	ref, err := artifact.ParseRefWithDefault(fs.Arg(0), resolvedCfg.DefaultRegistry)
 	if err != nil {
 		return err
 	}
@@ -402,12 +422,16 @@ Examples:
 			cfg.LocalPath = target
 			targetPath = "/_local/"
 		} else {
-			ref, parseErr := artifact.ParseRef(target)
+			resolvedCfg, cfgErr := config.Resolve()
+			if cfgErr != nil {
+				return cfgErr
+			}
+			ref, parseErr := artifact.ParseRefWithDefault(target, resolvedCfg.DefaultRegistry)
 			if parseErr != nil || (ref.Tag == "" && ref.Digest == "") {
 				return fmt.Errorf("target %q is neither an existing local path nor a valid OCI reference with a :tag or @digest", target)
 			}
-			cfg.DefaultRef = target
-			targetPath = "/" + target
+			cfg.DefaultRef = shortRef(ref)
+			targetPath = "/" + cfg.DefaultRef
 		}
 	}
 
@@ -464,8 +488,146 @@ Examples:
 	}
 }
 
-func resolvePushRef(refStr, srcPath, tagFlag string, tagless, usedDefaultRepo bool) (ociref.Reference, error) {
-	ref, err := artifact.ParseRef(refStr)
+func runConfig(args []string) error {
+	if len(args) == 0 || args[0] == "show" {
+		showArgs := args
+		if len(args) > 0 && args[0] == "show" {
+			showArgs = args[1:]
+		}
+		fs := flag.NewFlagSet("config show", flag.ContinueOnError)
+		jsonOut := fs.Bool("json", false, "emit JSON output")
+		if err := fs.Parse(showArgs); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				printConfigUsage()
+				return nil
+			}
+			return err
+		}
+		res, err := config.Resolve()
+		if err != nil {
+			return err
+		}
+		if *jsonOut {
+			enc := json.NewEncoder(os.Stdout)
+			enc.SetIndent("", "  ")
+			return enc.Encode(map[string]any{
+				"configPath":      res.ConfigPath,
+				"defaultRepo":     res.DefaultRepo,
+				"defaultRegistry": res.DefaultRegistry,
+				"baseUrl":         res.BaseURL,
+			})
+		}
+		fmt.Printf("Config file:      %s\n", res.ConfigPath)
+		fmt.Printf("default-repo:     %s  [%s]\n", displayOrUnset(res.DefaultRepo), res.DefaultRepoSource)
+		fmt.Printf("default-registry: %s  [%s]\n", res.DefaultRegistry, res.DefaultRegistrySource)
+		fmt.Printf("base-url:         %s  [%s]\n", displayOrUnset(res.BaseURL), res.BaseURLSource)
+		return nil
+	}
+
+	switch args[0] {
+	case "-h", "--help", "help":
+		printConfigUsage()
+		return nil
+	case "set":
+		if len(args) != 3 {
+			printConfigUsage()
+			return errors.New("config set requires <key> <value>")
+		}
+		cfg, _, err := config.Load()
+		if err != nil {
+			return err
+		}
+		if err := cfg.Set(args[1], args[2]); err != nil {
+			return err
+		}
+		p, err := config.Save(cfg)
+		if err != nil {
+			return err
+		}
+		canon, _ := config.NormalizeKey(args[1])
+		fmt.Printf("Saved %s in %s\n", canon, p)
+		return nil
+	case "unset":
+		if len(args) != 2 {
+			printConfigUsage()
+			return errors.New("config unset requires <key>")
+		}
+		cfg, _, err := config.Load()
+		if err != nil {
+			return err
+		}
+		if err := cfg.Unset(args[1]); err != nil {
+			return err
+		}
+		p, err := config.Save(cfg)
+		if err != nil {
+			return err
+		}
+		canon, _ := config.NormalizeKey(args[1])
+		fmt.Printf("Cleared %s in %s\n", canon, p)
+		return nil
+	case "get":
+		if len(args) != 2 {
+			printConfigUsage()
+			return errors.New("config get requires <key>")
+		}
+		canon, err := config.NormalizeKey(args[1])
+		if err != nil {
+			return err
+		}
+		res, err := config.Resolve()
+		if err != nil {
+			return err
+		}
+		switch canon {
+		case "default-repo":
+			fmt.Println(res.DefaultRepo)
+		case "default-registry":
+			fmt.Println(res.DefaultRegistry)
+		case "base-url":
+			fmt.Println(res.BaseURL)
+		}
+		return nil
+	default:
+		printConfigUsage()
+		return fmt.Errorf("unknown config action %q", args[0])
+	}
+}
+
+func printConfigUsage() {
+	fmt.Fprintf(os.Stderr, `Usage: dossier config <action> [arguments]
+
+Manage CLI defaults stored in ~/.config/dossier/config.json.
+Environment variables always take precedence over the config file.
+
+Actions:
+  show [--json]         Show effective config values and their sources (default)
+  set <key> <value>     Set a default value in config.json
+  get <key>             Print the effective value of a key
+  unset <key>           Clear a key from config.json
+
+Keys:
+  default-repo          Default repository when [ref] is omitted on push
+  default-registry      Default registry when omitted from refs (default: docker.io)
+  base-url              Viewer base URL printed after push (default: %s)
+
+Examples:
+  dossier config set default-repo youruser/dossier
+  dossier config set default-registry ghcr.io
+  dossier config set base-url %s
+  dossier config show
+`, config.DefaultBaseURL, config.DefaultBaseURL)
+}
+
+func displayOrUnset(v string) string {
+	if v == "" {
+		return "(unset)"
+	}
+	return v
+}
+
+func resolvePushRef(refStr, defaultRegistry, srcPath, tagFlag string, tagless, usedDefaultRepo bool) (ociref.Reference, error) {
+	ref, err := artifact.ParseRefWithDefault(refStr, defaultRegistry)
 	if err != nil {
 		return ociref.Reference{}, err
 	}

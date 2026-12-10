@@ -205,4 +205,22 @@ func TestParseRefDefaultsToDockerHub(t *testing.T) {
 				tc.raw, ref.Host, ref.Repository, ref.Tag, tc.wantHost, tc.wantRepo, tc.wantTag)
 		}
 	}
+
+	// Custom default registry applies only when host is omitted.
+	ref, err := artifact.ParseRefWithDefault("ohseeeye/docs:v1", "ghcr.io")
+	if err != nil {
+		t.Fatalf("ParseRefWithDefault: %v", err)
+	}
+	if ref.Host != "ghcr.io" || ref.Repository != "ohseeeye/docs" || ref.Tag != "v1" {
+		t.Fatalf("got %s/%s:%s, want ghcr.io/ohseeeye/docs:v1", ref.Host, ref.Repository, ref.Tag)
+	}
+
+	// Explicit host overrides default registry.
+	ref, err = artifact.ParseRefWithDefault("docker.io/jscarter3/dossier:v1", "ghcr.io")
+	if err != nil {
+		t.Fatalf("ParseRefWithDefault explicit: %v", err)
+	}
+	if ref.Host != "docker.io" || ref.Repository != "jscarter3/dossier" {
+		t.Fatalf("got %s/%s, want docker.io/jscarter3/dossier", ref.Host, ref.Repository)
+	}
 }

@@ -15,11 +15,17 @@ First verify `dossier` is available on `PATH`:
 which dossier || go install github.com/ohseeeye/dossier/cmd/dossier@latest
 ```
 
-Check whether the user has defaults configured in their environment:
-- `DOSSIER_DEFAULT_REPO` — default target repository (e.g. `myuser/dossier` or `ghcr.io/org/dossiers`). When set, you can omit the `[ref]` argument on `dossier push` and a unique tag is generated automatically.
-- `DOSSIER_BASE_URL` — public viewer base URL (e.g. `https://dossier.example.com`). When set, `dossier push --json` includes ready-to-share `url` and `digestUrl` fields.
+Check whether the user has defaults configured:
 
-If `DOSSIER_DEFAULT_REPO` is unset and the user did not specify a target repository, ask the user which registry/repository to push to (note: omitting a registry host defaults to `docker.io`).
+```bash
+dossier config show --json
+```
+
+`dossier` reads defaults from CLI flags > environment variables (`DOSSIER_DEFAULT_REPO`, `DOSSIER_DEFAULT_REGISTRY`, `DOSSIER_BASE_URL`) > `~/.config/dossier/config.json` > built-in defaults (`default-registry: docker.io`, `base-url: https://dossier.ohseeeye.com`):
+- When `defaultRepo` is set, you can omit `[ref]` on `dossier push` and a unique tag is generated automatically (or pass `--tag <name>`).
+- `dossier push --json` always returns `url` and `digestUrl` using `baseUrl` (defaulting to `https://dossier.ohseeeye.com`).
+
+If `defaultRepo` is empty and the user did not specify a target repository, ask the user which registry/repository to push to (and suggest `dossier config set default-repo <repo>` so future pushes are one-shot).
 
 ## 2. Structure Artifacts for Clean Rendering
 

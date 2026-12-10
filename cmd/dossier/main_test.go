@@ -11,7 +11,7 @@ import (
 
 func TestResolvePushRef(t *testing.T) {
 	// Default repo with no tag auto-generates a valid slugged tag.
-	ref, err := resolvePushRef("jscarter3/dossier", "/tmp/corn-markdown", "", false, true)
+	ref, err := resolvePushRef("jscarter3/dossier", "docker.io", "/tmp/corn-markdown", "", false, true)
 	if err != nil {
 		t.Fatalf("resolvePushRef default repo: %v", err)
 	}
@@ -22,8 +22,17 @@ func TestResolvePushRef(t *testing.T) {
 		t.Fatalf("expected auto-tag starting with corn-markdown-, got %q", ref.Tag)
 	}
 
+	// Custom default registry applies when ref omits host.
+	ref, err = resolvePushRef("ohseeeye/dossiers", "ghcr.io", "/tmp/report.md", "v1", false, true)
+	if err != nil {
+		t.Fatalf("resolvePushRef default registry: %v", err)
+	}
+	if ref.Host != "ghcr.io" || ref.Repository != "ohseeeye/dossiers" || ref.Tag != "v1" {
+		t.Fatalf("unexpected ghcr ref: %+v", ref)
+	}
+
 	// Default repo with --tagless strips tag.
-	ref, err = resolvePushRef("ghcr.io/org/dossiers:ignored", "/tmp/doc.md", "", true, true)
+	ref, err = resolvePushRef("ghcr.io/org/dossiers:ignored", "docker.io", "/tmp/doc.md", "", true, true)
 	if err != nil {
 		t.Fatalf("resolvePushRef tagless: %v", err)
 	}
@@ -32,7 +41,7 @@ func TestResolvePushRef(t *testing.T) {
 	}
 
 	// Explicit ref without tag stays tagless.
-	ref, err = resolvePushRef("ghcr.io/org/dossiers", "/tmp/doc.md", "", false, false)
+	ref, err = resolvePushRef("ghcr.io/org/dossiers", "docker.io", "/tmp/doc.md", "", false, false)
 	if err != nil {
 		t.Fatalf("resolvePushRef explicit tagless: %v", err)
 	}
@@ -41,7 +50,7 @@ func TestResolvePushRef(t *testing.T) {
 	}
 
 	// --tag overrides tag cleanly.
-	ref, err = resolvePushRef("jscarter3/dossier", "/tmp/doc.md", "v2", false, true)
+	ref, err = resolvePushRef("jscarter3/dossier", "docker.io", "/tmp/doc.md", "v2", false, true)
 	if err != nil {
 		t.Fatalf("resolvePushRef --tag: %v", err)
 	}

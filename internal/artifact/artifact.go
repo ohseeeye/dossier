@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/ohseeeye/oci"
+	"github.com/ohseeeye/oci/pkg/dockerhub"
 	"github.com/ohseeeye/oci/pkg/ocidigest"
 	"github.com/ohseeeye/oci/pkg/ociref"
 )
@@ -51,7 +52,38 @@ func EmptyConfigDescriptor() oci.Descriptor {
 // When no registry host is provided, it defaults to docker.io using Docker-style
 // host inference (via ociref.ParseRelativeDocker).
 func ParseRef(raw string) (ociref.Reference, error) {
-	ref, err := ociref.ParseRelativeDocker(strings.TrimSpace(raw))
+	return ParseRefWithDefault(raw, "")
+}
+
+// ParseRefWithDefault parses an OCI reference, applying defaultRegistry when raw
+// does not explicitly include a registry host. If defaultRegistry is empty or a
+// Docker Hub alias, Docker-style host inference (docker.io) is used.
+func ParseRefWithDefault(raw, defaultRegistry string) (ociref.Reference, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ociref.Reference{}, fmt.Errorf("parse reference %q: empty reference", raw)
+	}
+	// If the reference already includes an explicit registry host, preserve it
+	// (normalizing Docker Hub host aliases via ParseRelativeDocker).
+	if _, err := ociref.Parse(trimmed); err == nil {
+		ref, err := ociref.ParseRelativeDocker(trimmed)
+		if err != nil {
+			return ociref.Reference{}, fmt.Errorf("parse reference %q: %w", raw, err)
+		}
+		return ref, nil
+	}
+
+	defReg := strings.TrimRight(strings.TrimSpace(defaultRegistry), "/")
+	if defReg != "" && !dockerhub.IsHost(defReg) {
+		combined := defReg + "/" + strings.TrimLeft(trimmed, "/")
+		ref, err := ociref.Parse(combined)
+		if err != nil {
+			return ociref.Reference{}, fmt.Errorf("parse reference %q with default registry %q: %w", raw, defReg, err)
+		}
+		return ref, nil
+	}
+
+	ref, err := ociref.ParseRelativeDocker(trimmed)
 	if err != nil {
 		return ociref.Reference{}, fmt.Errorf("parse reference %q: %w", raw, err)
 	}

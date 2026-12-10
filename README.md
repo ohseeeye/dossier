@@ -62,42 +62,106 @@ Because a hosted `dossier` server renders untrusted user- and agent-supplied con
 
 ## How to Use (Humans & AI Agents)
 
-### 1. Build or install the CLI
+### 1. Install the CLI
+
+**Option A — Prebuilt binaries (macOS, Linux, Windows):**
+
+Download the archive for your OS/architecture from [GitHub Releases](https://github.com/ohseeeye/dossier/releases/latest) (each release archive includes the `dossier` binary and `skills/dossier/SKILL.md`), extract it, and place `dossier` on your `PATH`.
+
+**Option B — Install with Go:**
 
 ```bash
+go install github.com/ohseeeye/dossier/cmd/dossier@latest
+```
+
+**Option C — Build from source:**
+
+```bash
+git clone https://github.com/ohseeeye/dossier.git
+cd dossier
 go build -o ./dossier ./cmd/dossier
-# or once published on GitHub:
-# go install github.com/ohseeeye/dossier/cmd/dossier@latest
 ```
 
-### 2. Optional environment defaults (recommended for agent workflows)
-
-Set two environment variables in your shell profile (`~/.zshrc` / `~/.bashrc`) so neither you nor your AI agents have to repeat your repository or viewer domain:
+Verify the install:
 
 ```bash
-export DOSSIER_DEFAULT_REPO="youruser/dossier"         # or ghcr.io/yourorg/dossiers
-export DOSSIER_BASE_URL="https://dossier.example.com"  # your hosted dossier viewer
+dossier version
+dossier --help
 ```
 
-When a registry host is omitted (e.g. `youruser/docs:v1`), `dossier` defaults to `docker.io` (Docker Hub). Fully qualified references work with any OCI registry (`ghcr.io/...`, `us-central1-docker.pkg.dev/...`, `localhost:5000/...`).
+*(Server container images are also published on tagged releases to `ghcr.io/ohseeeye/dossier:latest`.)*
+
+### 2. Configure defaults (`~/.config/dossier/config.json` & ENV)
+
+`dossier` supports both a persistent JSON config file and environment variables, using this precedence:
+
+```text
+CLI flags  >  Environment variables  >  ~/.config/dossier/config.json  >  Built-in defaults
+```
+
+Config file location: `$DOSSIER_CONFIG`, otherwise `$XDG_CONFIG_HOME/dossier/config.json`, otherwise `~/.config/dossier/config.json`.
+
+| Config Key | JSON Field | Env Var Override | Default | Purpose |
+| --- | --- | --- | --- | --- |
+| `default-repo` | `default_repo` | `DOSSIER_DEFAULT_REPO` | *(unset)* | Target repo used when `[ref]` is omitted on `dossier push` |
+| `default-registry` | `default_registry` | `DOSSIER_DEFAULT_REGISTRY` | `docker.io` | Registry prepended when a reference omits a host |
+| `base-url` | `base_url` | `DOSSIER_BASE_URL` | `https://dossier.ohseeeye.com` | Viewer base URL printed after `dossier push` |
+
+Manage the config file with `dossier config`:
+
+```bash
+dossier config set default-repo youruser/dossier          # omit [ref] on push
+dossier config set default-registry ghcr.io               # optional (default: docker.io)
+dossier config set base-url https://dossier.ohseeeye.com  # optional (already the default)
+dossier config show                                       # inspect effective values & sources
+dossier config unset default-registry                     # revert a key back to default
+```
+
+Example `~/.config/dossier/config.json`:
+
+```json
+{
+  "default_repo": "youruser/dossier",
+  "default_registry": "docker.io",
+  "base_url": "https://dossier.ohseeeye.com"
+}
+```
+
+> Using `~/.config/dossier/config.json` is especially helpful for AI agents launched from IDEs or desktop apps that don't always inherit `~/.zshrc` exports.
 
 ### 3. Push a file, directory, or stdin
 
 ```bash
-# Push a directory using DOSSIER_DEFAULT_REPO (auto-generates a unique tag + prints share URL)
-./dossier push --json ./examples/corn-markdown
+# Push a directory using default-repo (auto-generates a unique tag + prints shareable URL)
+dossier push ./examples/corn-markdown
+
+# Push using default-repo with an explicit tag or JSON output (great for AI agents)
+dossier push --tag corn-md ./examples/corn-markdown
+dossier push --json ./examples/corn-markdown
 
 # Push to an explicit repository and tag (packed as deterministic tar.gz)
-./dossier push ./examples/corn-markdown youruser/dossier:corn-md
+dossier push ./examples/corn-markdown youruser/dossier:corn-md
 
 # Pipe a quick Mermaid diagram or Markdown note straight from stdin
-cat ./examples/mermaid/flow.mmd | ./dossier push --json - --name flow.mmd
+cat ./examples/mermaid/flow.mmd | dossier push --json - --name flow.mmd
 
 # Push tagless (digest-only, on registries that allow untagged manifests)
-./dossier push --tagless ./examples/mermaid/flow.mmd ghcr.io/youruser/diagrams
+dossier push --tagless ./examples/mermaid/flow.mmd ghcr.io/youruser/diagrams
 
 # Override the default entrypoint for a directory bundle
-./dossier push --entrypoint guide/intro.md ./docs ghcr.io/youruser/docs:latest
+dossier push --entrypoint guide/intro.md ./docs ghcr.io/youruser/docs:latest
+```
+
+`dossier push` prints the clickable viewer URL first so you can copy and share it right away:
+
+```text
+https://dossier.ohseeeye.com/youruser/dossier:corn-md
+
+Pushed:    docker.io/youruser/dossier:corn-md
+Digest:    docker.io/youruser/dossier@sha256:...
+DigestURL: https://dossier.ohseeeye.com/youruser/dossier@sha256:...
+MediaType: application/vnd.oci.image.layer.v1.tar+gzip (1260207 bytes, 6 file(s))
+Preview:   dossier preview youruser/dossier:corn-md
 ```
 
 With `--json`, `push` outputs structured fields (`reference`, `digest`, `digestRef`, `url`, `digestUrl`, `mediaType`, `fileCount`) so AI agents and scripts can capture links without parsing prose.
@@ -105,8 +169,8 @@ With `--json`, `push` outputs structured fields (`reference`, `digest`, `digestR
 ### 4. Pull an artifact
 
 ```bash
-./dossier pull youruser/dossier:corn-md ./out
-./dossier pull --json ghcr.io/youruser/diagrams@sha256:... ./out
+dossier pull youruser/dossier:corn-md ./out
+dossier pull --json ghcr.io/youruser/diagrams@sha256:... ./out
 ```
 
 ### 5. Preview or serve locally
