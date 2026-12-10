@@ -545,9 +545,19 @@ func TestHostlessRefDefaultsToDockerHub(t *testing.T) {
 		t.Fatalf("unexpected /robots.txt response: %d %q", rec.Code, rec.Body.String())
 	}
 
-	// Home page includes project description and GitHub repo link.
+	// Home page includes project description, embedded logo, and GitHub repo link.
 	homeRec := get(h, "/")
-	if homeRec.Code != http.StatusOK || !strings.Contains(homeRec.Body.String(), "https://github.com/ohseeeye/dossier") {
-		t.Fatalf("expected home page with GitHub link, got %d", homeRec.Code)
+	if homeRec.Code != http.StatusOK ||
+		!strings.Contains(homeRec.Body.String(), "https://github.com/ohseeeye/dossier") ||
+		!strings.Contains(homeRec.Body.String(), "/_assets/logo.svg") {
+		t.Fatalf("expected home page with GitHub link and logo, got %d", homeRec.Code)
+	}
+
+	// Favicon and logo asset routes return SVG.
+	for _, assetPath := range []string{"/favicon.svg", "/_assets/logo.svg"} {
+		rec := get(h, assetPath)
+		if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("Content-Type"), "image/svg+xml") || !strings.Contains(rec.Body.String(), "<svg") {
+			t.Fatalf("unexpected %s response: %d %q", assetPath, rec.Code, rec.Header().Get("Content-Type"))
+		}
 	}
 }

@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{.Title}} · dossier</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <style>
     :root {
       --bg: #ffffff;
@@ -76,11 +77,20 @@
       min-width: 0;
     }
     .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
       font-weight: 700;
       font-size: 14px;
       color: var(--text);
       letter-spacing: -0.02em;
       white-space: nowrap;
+    }
+    .brand-icon {
+      width: 22px;
+      height: 22px;
+      display: block;
+      flex-shrink: 0;
     }
     .brand:hover { text-decoration: none; color: var(--accent); }
     .sep { color: var(--text-muted); }
@@ -454,7 +464,10 @@
 <body>
   <header class="topbar">
     <div class="topbar-left">
-      <a class="brand" href="/">dossier</a>
+      <a class="brand" href="/">
+        <img class="brand-icon" src="/_assets/logo.svg" alt="" width="22" height="22">
+        <span>dossier</span>
+      </a>
       <span class="sep">/</span>
       <span class="ref-pill" title="{{if .Meta.DigestRef}}{{.Meta.DigestRef}}{{else}}{{.Meta.Ref}}{{end}}">{{.Meta.Ref}}</span>
       {{if .Meta.IsLocal}}<span class="badge">local</span>{{end}}

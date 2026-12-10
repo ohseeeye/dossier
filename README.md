@@ -1,8 +1,16 @@
-# dossier
+<p align="center">
+  <img src="./assets/logo.svg" alt="dossier logo" width="96" height="96">
+</p>
 
-**An open-source, AI-provider-agnostic way to push, pull, and render shareable artifacts via any OCI-compatible registry.**
+<h1 align="center">dossier</h1>
 
-Built in Go on top of [`github.com/ohseeeye/oci`](https://github.com/ohseeeye/oci).
+<p align="center">
+  <strong>An open-source, AI-provider-agnostic way to push, pull, and render shareable artifacts via any OCI-compatible registry.</strong>
+</p>
+
+<p align="center">
+  Built in Go on top of <a href="https://github.com/ohseeeye/oci"><code>github.com/ohseeeye/oci</code></a> · Live viewer at <a href="https://dossier.ohseeeye.com"><code>dossier.ohseeeye.com</code></a>
+</p>
 
 ---
 
