@@ -79,5 +79,3 @@ jobs:
           labels: |
             org.opencontainers.image.source=https://github.com/ohseeeye/dossier
             org.opencontainers.image.version=${{ inputs.tag || github.ref_name }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
