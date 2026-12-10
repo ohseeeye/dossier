@@ -15,8 +15,16 @@ import (
 	"github.com/ohseeeye/dossier/internal/bundle"
 )
 
-//go:embed templates/*.html
+//go:embed templates/*.html templates/logo.svg
 var templateFS embed.FS
+
+//go:embed templates/logo.svg
+var logoSVG []byte
+
+// LogoSVG returns the embedded dossier SVG logo bytes.
+func LogoSVG() []byte {
+	return logoSVG
+}
 
 // ContentKind identifies which renderer handles a file.
 type ContentKind string

@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="backLeft" x1="24" y1="22" x2="64" y2="68" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#0284c7"/>
+    </linearGradient>
+    <linearGradient id="backRight" x1="64" y1="22" x2="104" y2="68" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0ea5e9"/>
+      <stop offset="100%" stop-color="#0369a1"/>
+    </linearGradient>
+    <linearGradient id="sheetBack" x1="60" y1="27" x2="94" y2="65" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fde047"/>
+      <stop offset="100%" stop-color="#f59e0b"/>
+    </linearGradient>
+    <linearGradient id="sheetMid" x1="52" y1="31.6" x2="86" y2="70" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fcd34d"/>
+      <stop offset="100%" stop-color="#ea8c00"/>
+    </linearGradient>
+    <linearGradient id="sheetFront" x1="44" y1="36.2" x2="78" y2="75" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fbbf24"/>
+      <stop offset="100%" stop-color="#d97706"/>
+    </linearGradient>
+    <linearGradient id="tabGrad" x1="24" y1="36" x2="46" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fde047"/>
+      <stop offset="100%" stop-color="#f59e0b"/>
+    </linearGradient>
+    <linearGradient id="frontLeft" x1="24" y1="50" x2="64" y2="114" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#0284c7"/>
+    </linearGradient>
+    <linearGradient id="frontRight" x1="104" y1="45" x2="64" y2="114" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22d3ee"/>
+      <stop offset="100%" stop-color="#0369a1"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Open isometric OCI container cavity -->
+  <polygon points="64,22 24,45 64,68" fill="url(#backLeft)"/>
+  <polygon points="64,22 104,45 64,68" fill="url(#backRight)"/>
+
+  <!-- Three stacked golden dossier pages inside the container -->
+  <polygon points="60,27 94,46.55 94,74 60,54.45" fill="url(#sheetBack)"/>
+  <polygon points="52,31.6 86,51.15 86,78.6 52,59.05" fill="url(#sheetMid)"/>
+  <polygon points="44,36.2 78,55.75 78,83.2 44,63.65" fill="url(#sheetFront)"/>
+
+  <!-- Golden folder tab rising from the front-left rim -->
+  <path d="M24 52 L24 39.2 Q24 36.2 26.6 37.7 L39.2 44.9 Q41.1 46 42.1 48.1 L46.2 58.2 L24 52 Z" fill="url(#tabGrad)"/>
+
+  <!-- Front-left folder wall with clean isometric tab notch -->
+  <path d="M24 50 L40.8 59.66 Q42.4 60.58 43.7 59.35 L45.3 57.85 Q46.1 57.1 47.2 57.73 L64 68 L64 114 L24 91 Z" fill="url(#frontLeft)"/>
+
+  <!-- Front-right container wall -->
+  <polygon points="64,68 104,45 104,91 64,114" fill="url(#frontRight)"/>
+
+  <!-- Subtle center edge highlight -->
+  <line x1="64" y1="68" x2="64" y2="114" stroke="#7dd3fc" stroke-opacity="0.35" stroke-width="1"/>
+</svg>
