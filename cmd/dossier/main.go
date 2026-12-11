@@ -262,7 +262,7 @@ Examples:
 	}
 	fmt.Printf("MediaType: %s (%d bytes, %d file(s))\n", res.MediaType, res.BlobSize, res.FileCount)
 	if ref.Tag != "" {
-		fmt.Printf("Preview:   dossier preview %s\n", shortRef(ref))
+		fmt.Printf("Preview:   dossier preview %s\n", ref.String())
 	} else {
 		fmt.Printf("Preview:   dossier preview %s\n", res.DigestRef)
 	}
@@ -369,8 +369,17 @@ func runViewer(cmdName string, args []string) error {
 		}
 	}
 
+	defaultRegistryFallback := strings.TrimRight(strings.TrimSpace(os.Getenv(config.EnvDefaultRegistry)), "/")
+	if resolvedCfg, err := config.Resolve(); err == nil && resolvedCfg.DefaultRegistry != "" {
+		defaultRegistryFallback = resolvedCfg.DefaultRegistry
+	}
+	if defaultRegistryFallback == "" {
+		defaultRegistryFallback = "docker.io"
+	}
+
 	fs := flag.NewFlagSet(cmdName, flag.ContinueOnError)
 	addr := fs.String("addr", defaultAddr, "address to listen on (serve honors $PORT)")
+	defaultRegistry := fs.String("default-registry", defaultRegistryFallback, "default registry when omitted from URLs (env DOSSIER_DEFAULT_REGISTRY)")
 	uiOrigin := fs.String("ui-origin", os.Getenv("DOSSIER_UI_ORIGIN"), "public UI origin for split-origin mode (env DOSSIER_UI_ORIGIN)")
 	rawOrigin := fs.String("raw-origin", os.Getenv("DOSSIER_RAW_ORIGIN"), "dedicated raw content origin for split-origin mode (env DOSSIER_RAW_ORIGIN)")
 	blockPrivateIPs := fs.Bool("block-private-ips", envBool("DOSSIER_BLOCK_PRIVATE_IPS"), "block loopback, private, and link-local/metadata registry IPs (env DOSSIER_BLOCK_PRIVATE_IPS)")
@@ -382,7 +391,7 @@ func runViewer(cmdName string, args []string) error {
 
 Start the HTTP viewer server. Given a local path, previews live files on reload.
 Given an OCI reference, fetches and renders it. With no argument, serves any
-/<registry>/<repo>[:tag|@digest] URL (defaulting hostless refs to docker.io).
+/<registry>/<repo>[:tag|@digest] URL (defaulting hostless refs to --default-registry).
 
 Flags:
 `, cmdName)
@@ -412,10 +421,11 @@ Examples:
 	authStatus := pool.LoadAuth()
 
 	cfg := server.Config{
-		Pool:      pool,
-		UIOrigin:  *uiOrigin,
-		RawOrigin: *rawOrigin,
-		TagTTL:    *tagTTL,
+		Pool:            pool,
+		DefaultRegistry: *defaultRegistry,
+		UIOrigin:        *uiOrigin,
+		RawOrigin:       *rawOrigin,
+		TagTTL:          *tagTTL,
 	}
 
 	targetPath := "/"
@@ -425,15 +435,11 @@ Examples:
 			cfg.LocalPath = target
 			targetPath = "/_local/"
 		} else {
-			resolvedCfg, cfgErr := config.Resolve()
-			if cfgErr != nil {
-				return cfgErr
-			}
-			ref, parseErr := artifact.ParseRefWithDefault(target, resolvedCfg.DefaultRegistry)
+			ref, parseErr := artifact.ParseRefWithDefault(target, *defaultRegistry)
 			if parseErr != nil || (ref.Tag == "" && ref.Digest == "") {
 				return fmt.Errorf("target %q is neither an existing local path nor a valid OCI reference with a :tag or @digest", target)
 			}
-			cfg.DefaultRef = shortRef(ref)
+			cfg.DefaultRef = ref.String()
 			targetPath = "/" + cfg.DefaultRef
 		}
 	}
@@ -458,6 +464,9 @@ Examples:
 		previewURL = cfg.UIOrigin + targetPath
 	}
 	fmt.Printf("dossier listening on http://%s\n", ln.Addr().String())
+	if cfg.DefaultRegistry != "" && cfg.DefaultRegistry != "docker.io" {
+		fmt.Printf("Default registry: %s\n", cfg.DefaultRegistry)
+	}
 	if cfg.UIOrigin != "" {
 		fmt.Printf("Split-origin mode: UI=%s Raw=%s\n", cfg.UIOrigin, cfg.RawOrigin)
 	}
@@ -694,22 +703,13 @@ func buildShareURLs(baseURL string, ref ociref.Reference, digestRef string) (sha
 	if base == "" {
 		return "", ""
 	}
-	shortDigest := strings.TrimPrefix(digestRef, "docker.io/")
-	digestURL = base + "/" + shortDigest
+	digestURL = base + "/" + digestRef
 	if ref.Tag != "" {
-		shareURL = base + "/" + shortRef(ref)
+		shareURL = base + "/" + ref.String()
 	} else {
 		shareURL = digestURL
 	}
 	return shareURL, digestURL
-}
-
-func shortRef(ref ociref.Reference) string {
-	s := ref.String()
-	if ref.Host == "docker.io" && !strings.HasPrefix(ref.Repository, "library/") {
-		return strings.TrimPrefix(s, "docker.io/")
-	}
-	return s
 }
 
 func writeStdinToTempFile(name string, r io.Reader) (string, func(), error) {

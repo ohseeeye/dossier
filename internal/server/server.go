@@ -38,6 +38,10 @@ type Config struct {
 	// DefaultRef, when non-empty, redirects "/" to this OCI reference.
 	DefaultRef string
 
+	// DefaultRegistry is used when an incoming URL omits an explicit registry
+	// host (e.g. "/team/report:v1"). Empty defaults to "docker.io".
+	DefaultRegistry string
+
 	// UIOrigin and RawOrigin optionally split the viewer UI and raw artifact
 	// content across two separate origins (e.g. "https://share.example.com" and
 	// "https://share-content.net" mapped to the same Cloud Run service).
@@ -67,6 +71,7 @@ type Server struct {
 	engine           *render.Engine
 	localPath        string
 	defaultRef       string
+	defaultRegistry  string
 	uiOrigin         string
 	uiHost           string
 	rawOrigin        string
@@ -130,6 +135,7 @@ func New(cfg Config) (*Server, error) {
 		engine:           eng,
 		localPath:        cfg.LocalPath,
 		defaultRef:       strings.TrimLeft(cfg.DefaultRef, "/"),
+		defaultRegistry:  strings.TrimRight(strings.TrimSpace(cfg.DefaultRegistry), "/"),
 		uiOrigin:         uiOrigin,
 		uiHost:           uiHost,
 		rawOrigin:        rawOrigin,
@@ -271,7 +277,7 @@ func (s *Server) handleOCIView(w http.ResponseWriter, r *http.Request) {
 	trimmed := strings.TrimPrefix(r.URL.Path, "/")
 	refStr, filePath, hasDelim := splitRefAndPath(trimmed)
 
-	ref, err := artifact.ParseRef(refStr)
+	ref, err := artifact.ParseRefWithDefault(refStr, s.defaultRegistry)
 	if err != nil || (ref.Tag == "" && ref.Digest == "") {
 		setViewerSecurityHeaders(w)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -318,7 +324,7 @@ func (s *Server) handleOCIRaw(w http.ResponseWriter, r *http.Request) {
 	trimmed := strings.TrimPrefix(r.URL.Path, "/_raw/")
 	refStr, filePath, _ := splitRefAndPath(trimmed)
 
-	ref, err := artifact.ParseRef(refStr)
+	ref, err := artifact.ParseRefWithDefault(refStr, s.defaultRegistry)
 	if err != nil || (ref.Tag == "" && ref.Digest == "") {
 		http.Error(w, fmt.Sprintf("invalid OCI reference %q: must include a :tag or @digest", refStr), http.StatusBadRequest)
 		return

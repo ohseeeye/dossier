@@ -3,6 +3,7 @@ package server_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -694,5 +695,80 @@ func TestTaggedMultiFilePullCountAndCaching(t *testing.T) {
 	}
 	if got := ct.headManifest.Load(); got != 4 {
 		t.Fatalf("expected 4 total HEAD /manifests calls (1 + 3 rechecks), got %d", got)
+	}
+}
+
+func TestServerCustomDefaultRegistry(t *testing.T) {
+	ctx := context.Background()
+	internalMem := ocimem.New()
+	otherMem := ocimem.New()
+
+	dir := t.TempDir()
+	internalFile := filepath.Join(dir, "report.md")
+	if err := os.WriteFile(internalFile, []byte("# Internal Report\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	otherFile := filepath.Join(dir, "note.md")
+	if err := os.WriteFile(otherFile, []byte("# Other Registry Note\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	internalRef, err := artifact.ParseRef("registry.internal.test/team/report:v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := artifact.Push(ctx, internalMem, internalFile, internalRef, artifact.PushOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	otherRef, err := artifact.ParseRef("other.registry.test/org/note:v2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := artifact.Push(ctx, otherMem, otherFile, otherRef, artifact.PushOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	pool := artifact.NewRegistryPool(artifact.ClientOptions{
+		CustomRegistry: func(host string) (oci.Registry, error) {
+			switch host {
+			case "registry.internal.test":
+				return internalMem, nil
+			case "other.registry.test":
+				return otherMem, nil
+			default:
+				return nil, fmt.Errorf("unexpected registry host %q", host)
+			}
+		},
+	})
+
+	h, err := server.New(server.Config{
+		Pool:            pool,
+		DefaultRegistry: "registry.internal.test",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Hostless view URL resolves against DefaultRegistry (registry.internal.test).
+	rec := get(h, "/team/report:v1")
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/team/report:v1/-/report.md" {
+		t.Fatalf("expected redirect to /team/report:v1/-/report.md, got %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	rec = get(h, rec.Header().Get("Location"))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Internal Report") {
+		t.Fatalf("expected rendered Internal Report, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Hostless raw URL also resolves against DefaultRegistry.
+	rawRec := get(h, "/_raw/team/report:v1/-/report.md")
+	if rawRec.Code != http.StatusOK || !strings.Contains(rawRec.Body.String(), "# Internal Report") {
+		t.Fatalf("expected raw Internal Report, got %d: %s", rawRec.Code, rawRec.Body.String())
+	}
+
+	// Explicit-host URL still resolves against its explicit registry.
+	otherRec := get(h, "/other.registry.test/org/note:v2/-/note.md")
+	if otherRec.Code != http.StatusOK || !strings.Contains(otherRec.Body.String(), "Other Registry Note") {
+		t.Fatalf("expected rendered Other Registry Note, got %d: %s", otherRec.Code, otherRec.Body.String())
 	}
 }
