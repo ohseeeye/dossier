@@ -66,10 +66,10 @@ func TestBuildShareURLs(t *testing.T) {
 	}
 	digestRef := "docker.io/jscarter3/dossier@sha256:abcdef"
 	shareURL, digestURL := buildShareURLs("https://dossier.example.com/", ref, digestRef)
-	if shareURL != "https://dossier.example.com/jscarter3/dossier:corn-md" {
+	if shareURL != "https://dossier.example.com/docker.io/jscarter3/dossier:corn-md" {
 		t.Fatalf("unexpected shareURL: %q", shareURL)
 	}
-	if digestURL != "https://dossier.example.com/jscarter3/dossier@sha256:abcdef" {
+	if digestURL != "https://dossier.example.com/docker.io/jscarter3/dossier@sha256:abcdef" {
 		t.Fatalf("unexpected digestURL: %q", digestURL)
 	}
 
