@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/ohseeeye/dossier/internal/artifact"
 	"github.com/ohseeeye/dossier/internal/server"
@@ -72,7 +74,8 @@ func TestEndToEndRegistryRendering(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := artifact.Push(ctx, reg, mdDir, mdRef, artifact.PushOptions{}); err != nil {
+	mdPush, err := artifact.Push(ctx, reg, mdDir, mdRef, artifact.PushOptions{})
+	if err != nil {
 		t.Fatalf("push md bundle: %v", err)
 	}
 
@@ -118,8 +121,8 @@ func TestEndToEndRegistryRendering(t *testing.T) {
 	if !strings.Contains(body, `href="/`+host+`/team/docs:v1/-/second.md"`) {
 		t.Fatalf("expected rewritten link to second.md in body:\n%s", body)
 	}
-	if !strings.Contains(body, `src="/_raw/`+host+`/team/docs:v1/-/pixel.svg"`) {
-		t.Fatalf("expected rewritten raw image src in body:\n%s", body)
+	if !strings.Contains(body, `src="/_raw/`+mdPush.DigestRef+`/-/pixel.svg"`) {
+		t.Fatalf("expected rewritten digest-pinned raw image src in body:\n%s", body)
 	}
 
 	// Fetch linked second.md and raw pixel.svg.
@@ -272,7 +275,8 @@ func TestSplitOriginIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := artifact.Push(ctx, reg, dir, ref, artifact.PushOptions{}); err != nil {
+	pushRes, err := artifact.Push(ctx, reg, dir, ref, artifact.PushOptions{})
+	if err != nil {
 		t.Fatal(err)
 	}
 
@@ -314,22 +318,22 @@ func TestSplitOriginIsolation(t *testing.T) {
 		t.Fatalf("expected 404 for / on raw host, got %d", rec.Code)
 	}
 
-	// Viewer HTML page on UI host points iframe src to RawOrigin.
+	// Viewer HTML page on UI host points iframe src to RawOrigin pinned to digest.
 	rec := reqOnHost("share.example.com", "/"+refStr+"/-/index.html")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 on UI host, got %d: %s", rec.Code, rec.Body.String())
 	}
-	wantIframeSrc := `src="https://share-content.net/_raw/` + refStr + `/-/index.html"`
+	wantIframeSrc := `src="https://share-content.net/_raw/` + pushRes.DigestRef + `/-/index.html"`
 	if !strings.Contains(rec.Body.String(), wantIframeSrc) {
 		t.Fatalf("expected iframe src %s in body:\n%s", wantIframeSrc, rec.Body.String())
 	}
 
-	// Markdown relative image on UI host points to RawOrigin.
+	// Markdown relative image on UI host points to RawOrigin pinned to digest.
 	rec = reqOnHost("share.example.com", "/"+refStr+"/-/doc.md")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 on doc.md, got %d", rec.Code)
 	}
-	wantImgSrc := `src="https://share-content.net/_raw/` + refStr + `/-/pic.svg"`
+	wantImgSrc := `src="https://share-content.net/_raw/` + pushRes.DigestRef + `/-/pic.svg"`
 	if !strings.Contains(rec.Body.String(), wantImgSrc) {
 		t.Fatalf("expected markdown img src %s in body:\n%s", wantImgSrc, rec.Body.String())
 	}
@@ -559,5 +563,128 @@ func TestHostlessRefDefaultsToDockerHub(t *testing.T) {
 		if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("Content-Type"), "image/svg+xml") || !strings.Contains(rec.Body.String(), "<svg") {
 			t.Fatalf("unexpected %s response: %d %q", assetPath, rec.Code, rec.Header().Get("Content-Type"))
 		}
+	}
+}
+
+type countingTransport struct {
+	h            http.Handler
+	headManifest atomic.Int32
+	getManifest  atomic.Int32
+	getBlob      atomic.Int32
+}
+
+func (t *countingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	p := req.URL.Path
+	switch {
+	case strings.Contains(p, "/manifests/") && req.Method == http.MethodHead:
+		t.headManifest.Add(1)
+	case strings.Contains(p, "/manifests/") && req.Method == http.MethodGet:
+		t.getManifest.Add(1)
+	case strings.Contains(p, "/blobs/") && req.Method == http.MethodGet:
+		t.getBlob.Add(1)
+	}
+	rec := httptest.NewRecorder()
+	t.h.ServeHTTP(rec, req)
+	resp := rec.Result()
+	resp.Request = req
+	return resp, nil
+}
+
+func TestTaggedMultiFilePullCountAndCaching(t *testing.T) {
+	ctx := context.Background()
+	mem := ocimem.New()
+	ociSrv, err := ociserver.New(mem, nil)
+	if err != nil {
+		t.Fatalf("ociserver.New: %v", err)
+	}
+
+	// Push a multi-file HTML bundle directly into ocimem.
+	dir := t.TempDir()
+	for name, content := range map[string]string{
+		"index.html": `<link rel="stylesheet" href="style.css"><script src="app.js"></script><img src="a.svg"><img src="b.svg">`,
+		"style.css":  `body { color: gold; }`,
+		"app.js":     `console.log("ok");`,
+		"a.svg":      `<svg></svg>`,
+		"b.svg":      `<svg></svg>`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	host := "registry.test"
+	ref, err := artifact.ParseRef(host + "/org/site:v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pushRes, err := artifact.Push(ctx, mem, dir, ref, artifact.PushOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ct := &countingTransport{h: ociSrv}
+	pool := artifact.NewRegistryPool(artifact.ClientOptions{
+		Insecure:      true,
+		BaseTransport: ct,
+	})
+	h, err := server.New(server.Config{
+		Pool:   pool,
+		TagTTL: time.Minute,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate a full browser load of a tagged 5-file HTML page (7 HTTP requests)
+	// followed by a second visitor hitting the exact same tagged URL.
+	paths := []string{
+		"/" + host + "/org/site:v1",
+		"/" + host + "/org/site:v1/-/index.html",
+		"/_raw/" + pushRes.DigestRef + "/-/index.html",
+		"/_raw/" + pushRes.DigestRef + "/-/style.css",
+		"/_raw/" + pushRes.DigestRef + "/-/app.js",
+		"/_raw/" + pushRes.DigestRef + "/-/a.svg",
+		"/_raw/" + pushRes.DigestRef + "/-/b.svg",
+		// Second visitor loading by tag
+		"/" + host + "/org/site:v1",
+		"/" + host + "/org/site:v1/-/index.html",
+	}
+	for _, p := range paths {
+		rec := get(h, p)
+		if rec.Code != http.StatusOK && rec.Code != http.StatusFound {
+			t.Fatalf("GET %s returned %d: %s", p, rec.Code, rec.Body.String())
+		}
+	}
+
+	if got := ct.headManifest.Load(); got != 1 {
+		t.Fatalf("expected 1 HEAD /manifests call, got %d", got)
+	}
+	if got := ct.getManifest.Load(); got != 1 {
+		t.Fatalf("expected 1 GET /manifests call across 9 requests, got %d", got)
+	}
+	if got := ct.getBlob.Load(); got != 1 {
+		t.Fatalf("expected 1 GET /blobs call across 9 requests, got %d", got)
+	}
+
+	// Even with tag TTL disabled (forcing upstream HEAD on every tag request),
+	// GET /manifests must remain 1 as long as the tag still points to the cached digest.
+	hNoTTL, err := server.New(server.Config{
+		Pool:   pool,
+		TagTTL: -1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		rec := get(hNoTTL, "/"+host+"/org/site:v1/-/index.html")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("iteration %d: got %d", i, rec.Code)
+		}
+	}
+	if got := ct.getManifest.Load(); got != 1 {
+		t.Fatalf("expected GET /manifests to stay at 1 after HEAD rechecks, got %d", got)
+	}
+	if got := ct.headManifest.Load(); got != 4 {
+		t.Fatalf("expected 4 total HEAD /manifests calls (1 + 3 rechecks), got %d", got)
 	}
 }

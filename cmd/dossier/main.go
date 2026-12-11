@@ -374,6 +374,7 @@ func runViewer(cmdName string, args []string) error {
 	uiOrigin := fs.String("ui-origin", os.Getenv("DOSSIER_UI_ORIGIN"), "public UI origin for split-origin mode (env DOSSIER_UI_ORIGIN)")
 	rawOrigin := fs.String("raw-origin", os.Getenv("DOSSIER_RAW_ORIGIN"), "dedicated raw content origin for split-origin mode (env DOSSIER_RAW_ORIGIN)")
 	blockPrivateIPs := fs.Bool("block-private-ips", envBool("DOSSIER_BLOCK_PRIVATE_IPS"), "block loopback, private, and link-local/metadata registry IPs (env DOSSIER_BLOCK_PRIVATE_IPS)")
+	tagTTL := fs.Duration("tag-ttl", envDuration("DOSSIER_TAG_TTL", 60*time.Second), "how long tag -> digest HEAD resolutions are cached (env DOSSIER_TAG_TTL)")
 	insecure := fs.Bool("insecure", false, "use plain HTTP for non-localhost registries")
 	openBrowser := fs.Bool("open", false, "open the preview URL in the default browser")
 	fs.Usage = func() {
@@ -408,11 +409,13 @@ Examples:
 		Insecure:        *insecure,
 		BlockPrivateIPs: *blockPrivateIPs,
 	})
+	authStatus := pool.LoadAuth()
 
 	cfg := server.Config{
 		Pool:      pool,
 		UIOrigin:  *uiOrigin,
 		RawOrigin: *rawOrigin,
+		TagTTL:    *tagTTL,
 	}
 
 	targetPath := "/"
@@ -460,6 +463,13 @@ Examples:
 	}
 	if *blockPrivateIPs {
 		fmt.Printf("SSRF protection enabled: blocking private, loopback, and link-local IPs\n")
+	}
+	if authStatus.Err != nil {
+		fmt.Fprintf(os.Stderr, "Registry auth warning: failed to load %s (%v); using anonymous pulls\n", authStatus.Source, authStatus.Err)
+	} else if authStatus.DockerHubAuthed {
+		fmt.Printf("Registry auth: loaded from %s (docker.io credentials configured)\n", authStatus.Source)
+	} else {
+		fmt.Printf("Registry auth: loaded from %s (no docker.io credentials found; docker.io pulls will be anonymous)\n", authStatus.Source)
 	}
 	fmt.Printf("Open: %s\n", previewURL)
 
@@ -733,6 +743,18 @@ func writeStdinToTempFile(name string, r io.Reader) (string, func(), error) {
 func envBool(key string) bool {
 	v, err := strconv.ParseBool(os.Getenv(key))
 	return err == nil && v
+}
+
+func envDuration(key string, fallback time.Duration) time.Duration {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil {
+		return fallback
+	}
+	return d
 }
 
 func launchBrowser(u string) error {

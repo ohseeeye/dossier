@@ -11,14 +11,20 @@ import (
 	"path"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/ohseeeye/dossier/internal/artifact"
 	"github.com/ohseeeye/dossier/internal/bundle"
 	"github.com/ohseeeye/dossier/internal/render"
+	"github.com/ohseeeye/oci"
 	"github.com/ohseeeye/oci/pkg/ociref"
 )
 
-const maxInlineRenderSize = 8 << 20 // 8 MiB cap for Markdown/Mermaid/Code inline rendering
+const (
+	maxInlineRenderSize     = 8 << 20 // 8 MiB cap for Markdown/Mermaid/Code inline rendering
+	defaultTagTTL           = 60 * time.Second
+	defaultMaxCachedBundles = 64
+)
 
 // Config configures the dossier HTTP viewer server.
 type Config struct {
@@ -38,21 +44,43 @@ type Config struct {
 	// and raw routes are served from the same host.
 	UIOrigin  string
 	RawOrigin string
+
+	// TagTTL controls how long a tag -> digest resolution (via HEAD) is cached
+	// in memory before re-checking upstream. Zero defaults to 60s; negative disables
+	// TTL caching (still using HEAD ResolveTag + digest caching).
+	TagTTL time.Duration
+
+	// MaxCachedBundles caps the number of unpacked OCI bundles kept in memory.
+	// Zero defaults to 64.
+	MaxCachedBundles int
+}
+
+type tagCacheEntry struct {
+	digest    oci.Digest
+	expiresAt time.Time
 }
 
 // Server is an http.Handler that renders local or OCI-backed dossier artifacts.
 type Server struct {
-	pool       *artifact.RegistryPool
-	engine     *render.Engine
-	localPath  string
-	defaultRef string
-	uiOrigin   string
-	uiHost     string
-	rawOrigin  string
-	rawHost    string
+	pool             *artifact.RegistryPool
+	engine           *render.Engine
+	localPath        string
+	defaultRef       string
+	uiOrigin         string
+	uiHost           string
+	rawOrigin        string
+	rawHost          string
+	tagTTL           time.Duration
+	maxCachedBundles int
+	now              func() time.Time
 
 	mu          sync.RWMutex
 	bundleCache map[string]bundle.Bundle
+	bundleOrder []string
+	tagCache    map[string]tagCacheEntry
+
+	tagGroup    flightGroup[oci.Digest]
+	bundleGroup flightGroup[bundle.Bundle]
 }
 
 // New constructs a new dossier HTTP handler.
@@ -85,16 +113,31 @@ func New(cfg Config) (*Server, error) {
 	if pool == nil {
 		pool = artifact.NewRegistryPool(artifact.ClientOptions{})
 	}
+	tagTTL := cfg.TagTTL
+	if tagTTL == 0 {
+		tagTTL = defaultTagTTL
+	} else if tagTTL < 0 {
+		tagTTL = 0
+	}
+	maxBundles := cfg.MaxCachedBundles
+	if maxBundles <= 0 {
+		maxBundles = defaultMaxCachedBundles
+	}
+
 	return &Server{
-		pool:        pool,
-		engine:      eng,
-		localPath:   cfg.LocalPath,
-		defaultRef:  strings.TrimLeft(cfg.DefaultRef, "/"),
-		uiOrigin:    uiOrigin,
-		uiHost:      uiHost,
-		rawOrigin:   rawOrigin,
-		rawHost:     rawHost,
-		bundleCache: make(map[string]bundle.Bundle),
+		pool:             pool,
+		engine:           eng,
+		localPath:        cfg.LocalPath,
+		defaultRef:       strings.TrimLeft(cfg.DefaultRef, "/"),
+		uiOrigin:         uiOrigin,
+		uiHost:           uiHost,
+		rawOrigin:        rawOrigin,
+		rawHost:          rawHost,
+		tagTTL:           tagTTL,
+		maxCachedBundles: maxBundles,
+		now:              time.Now,
+		bundleCache:      make(map[string]bundle.Bundle),
+		tagCache:         make(map[string]tagCacheEntry),
 	}, nil
 }
 
@@ -193,7 +236,7 @@ func (s *Server) handleLocalView(w http.ResponseWriter, r *http.Request) {
 
 	relPath := strings.TrimPrefix(r.URL.Path, "/_local")
 	relPath = strings.TrimPrefix(relPath, "/")
-	s.serveBundleView(w, r, b, relPath, "/_local", s.rawOrigin+"/_raw/_local")
+	s.serveBundleView(w, r, b, relPath, "/_local", s.rawOrigin+"/_raw/_local", "no-cache")
 }
 
 func (s *Server) handleLocalRaw(w http.ResponseWriter, r *http.Request) {
@@ -236,7 +279,11 @@ func (s *Server) handleOCIView(w http.ResponseWriter, r *http.Request) {
 	}
 
 	viewBase := "/" + refStr + "/-"
-	rawBase := s.rawOrigin + "/_raw/" + refStr + "/-"
+	rawRef := refStr
+	if digestRef := b.Meta().DigestRef; digestRef != "" {
+		rawRef = digestRef
+	}
+	rawBase := s.rawOrigin + "/_raw/" + rawRef + "/-"
 
 	// When the user visits /<ref> directly (without /-/) and there is a default
 	// entrypoint, redirect to /<ref>/-/<entrypoint> so relative links resolve naturally.
@@ -247,7 +294,11 @@ func (s *Server) handleOCIView(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	s.serveBundleView(w, r, b, filePath, viewBase, rawBase)
+	cacheControl := "public, max-age=60, s-maxage=300"
+	if ref.Digest != "" {
+		cacheControl = "public, max-age=3600, s-maxage=86400"
+	}
+	s.serveBundleView(w, r, b, filePath, viewBase, rawBase, cacheControl)
 }
 
 func (s *Server) handleOCIRaw(w http.ResponseWriter, r *http.Request) {
@@ -284,36 +335,121 @@ func (s *Server) handleOCIRaw(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) loadOCIBundle(ctx context.Context, ref ociref.Reference) (bundle.Bundle, error) {
-	// Digest-pinned bundles are immutable and safe to cache in memory.
-	cacheKey := ""
-	if ref.Digest != "" {
-		cacheKey = ref.Host + "/" + ref.Repository + "@" + ref.Digest.String()
-		s.mu.RLock()
-		cached, ok := s.bundleCache[cacheKey]
-		s.mu.RUnlock()
-		if ok {
-			return cached, nil
-		}
-	}
-
 	reg, err := s.pool.ForHost(ref.Host)
 	if err != nil {
 		return nil, err
 	}
-	b, err := bundle.OpenOCI(ctx, reg, ref)
-	if err != nil {
-		return nil, err
+
+	// Step 1: For tagged references without a digest, resolve the tag to its
+	// canonical digest using HEAD (ResolveTag) with a short TTL cache and
+	// singleflight coalescing. On registries like Docker Hub, HEAD requests do
+	// not count against pull rate limits.
+	if ref.Digest == "" && ref.Tag != "" {
+		if digest, err := s.resolveTagDigest(ctx, reg, ref); err == nil && digest != "" {
+			ref.Digest = digest
+		} else if err != nil && !errors.Is(err, oci.ErrUnsupported) {
+			return nil, err
+		}
 	}
 
-	if cacheKey != "" {
-		s.mu.Lock()
-		s.bundleCache[cacheKey] = b
-		s.mu.Unlock()
+	// Step 2: Serve immutable digest-pinned bundles directly from memory cache,
+	// coalescing concurrent loads via singleflight.
+	if ref.Digest != "" {
+		cacheKey := ref.Host + "/" + ref.Repository + "@" + ref.Digest.String()
+		if cached, ok := s.getCachedBundle(cacheKey); ok {
+			return cached, nil
+		}
+		return s.bundleGroup.Do(cacheKey, func() (bundle.Bundle, error) {
+			if cached, ok := s.getCachedBundle(cacheKey); ok {
+				return cached, nil
+			}
+			b, err := bundle.OpenOCI(ctx, reg, ref)
+			if err != nil {
+				return nil, err
+			}
+			s.putCachedBundle(cacheKey, b)
+			return b, nil
+		})
 	}
-	return b, nil
+
+	// Fallback for registries that don't support ResolveTag (HEAD).
+	return bundle.OpenOCI(ctx, reg, ref)
 }
 
-func (s *Server) serveBundleView(w http.ResponseWriter, r *http.Request, b bundle.Bundle, relPath, viewBase, rawBase string) {
+func (s *Server) resolveTagDigest(ctx context.Context, reg oci.Registry, ref ociref.Reference) (oci.Digest, error) {
+	tagKey := ref.Host + "/" + ref.Repository + ":" + ref.Tag
+
+	if s.tagTTL > 0 {
+		s.mu.RLock()
+		entry, ok := s.tagCache[tagKey]
+		s.mu.RUnlock()
+		if ok && s.now().Before(entry.expiresAt) {
+			return entry.digest, nil
+		}
+	}
+
+	return s.tagGroup.Do(tagKey, func() (oci.Digest, error) {
+		if s.tagTTL > 0 {
+			s.mu.RLock()
+			entry, ok := s.tagCache[tagKey]
+			s.mu.RUnlock()
+			if ok && s.now().Before(entry.expiresAt) {
+				return entry.digest, nil
+			}
+		}
+
+		desc, err := reg.ResolveTag(ctx, ref.Repository, ref.Tag)
+		if err != nil {
+			return "", fmt.Errorf("resolve tag %s: %w", ref, err)
+		}
+		if desc.Digest == "" {
+			return "", oci.ErrUnsupported
+		}
+
+		if s.tagTTL > 0 {
+			now := s.now()
+			s.mu.Lock()
+			if len(s.tagCache) >= s.maxCachedBundles*4 {
+				for k, v := range s.tagCache {
+					if !now.Before(v.expiresAt) {
+						delete(s.tagCache, k)
+					}
+				}
+			}
+			s.tagCache[tagKey] = tagCacheEntry{
+				digest:    desc.Digest,
+				expiresAt: now.Add(s.tagTTL),
+			}
+			s.mu.Unlock()
+		}
+		return desc.Digest, nil
+	})
+}
+
+func (s *Server) getCachedBundle(key string) (bundle.Bundle, bool) {
+	s.mu.RLock()
+	b, ok := s.bundleCache[key]
+	s.mu.RUnlock()
+	return b, ok
+}
+
+func (s *Server) putCachedBundle(key string, b bundle.Bundle) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, exists := s.bundleCache[key]; exists {
+		s.bundleCache[key] = b
+		return
+	}
+	for len(s.bundleCache) >= s.maxCachedBundles && len(s.bundleOrder) > 0 {
+		oldest := s.bundleOrder[0]
+		s.bundleOrder = s.bundleOrder[1:]
+		delete(s.bundleCache, oldest)
+	}
+	s.bundleCache[key] = b
+	s.bundleOrder = append(s.bundleOrder, key)
+}
+
+func (s *Server) serveBundleView(w http.ResponseWriter, r *http.Request, b bundle.Bundle, relPath, viewBase, rawBase, cacheControl string) {
 	vc := render.ViewContext{
 		Meta:        b.Meta(),
 		Files:       b.Files(),
@@ -325,6 +461,7 @@ func (s *Server) serveBundleView(w http.ResponseWriter, r *http.Request, b bundl
 
 	if vc.ForceFiles {
 		setViewerSecurityHeaders(w)
+		w.Header().Set("Cache-Control", cacheControl)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_ = s.engine.RenderDirectory(w, vc)
 		return
@@ -336,6 +473,7 @@ func (s *Server) serveBundleView(w http.ResponseWriter, r *http.Request, b bundl
 			return
 		}
 		setViewerSecurityHeaders(w)
+		w.Header().Set("Cache-Control", cacheControl)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_ = s.engine.RenderDirectory(w, vc)
 		return
@@ -380,6 +518,7 @@ func (s *Server) serveBundleView(w http.ResponseWriter, r *http.Request, b bundl
 	}
 
 	setViewerSecurityHeaders(w)
+	w.Header().Set("Cache-Control", cacheControl)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := s.engine.RenderFile(w, vc, entry, content); err != nil {
 		http.Error(w, fmt.Sprintf("render error: %v", err), http.StatusInternalServerError)

@@ -224,3 +224,38 @@ func TestParseRefDefaultsToDockerHub(t *testing.T) {
 		t.Fatalf("got %s/%s, want docker.io/jscarter3/dossier", ref.Host, ref.Repository)
 	}
 }
+
+func TestRegistryPoolLoadAuth(t *testing.T) {
+	t.Run("valid docker hub config", func(t *testing.T) {
+		t.Setenv("DOCKER_AUTH_CONFIG", `{"auths":{"https://index.docker.io/v1/":{"username":"alice","password":"tok"}}}`)
+		pool := artifact.NewRegistryPool(artifact.ClientOptions{})
+		st := pool.LoadAuth()
+		if st.Err != nil {
+			t.Fatalf("unexpected error: %v", st.Err)
+		}
+		if st.Source != "DOCKER_AUTH_CONFIG" || !st.DockerHubAuthed {
+			t.Fatalf("unexpected auth status: %+v", st)
+		}
+	})
+
+	t.Run("valid non-dockerhub config", func(t *testing.T) {
+		t.Setenv("DOCKER_AUTH_CONFIG", `{"auths":{"ghcr.io":{"username":"alice","password":"tok"}}}`)
+		pool := artifact.NewRegistryPool(artifact.ClientOptions{})
+		st := pool.LoadAuth()
+		if st.Err != nil {
+			t.Fatalf("unexpected error: %v", st.Err)
+		}
+		if st.Source != "DOCKER_AUTH_CONFIG" || st.DockerHubAuthed {
+			t.Fatalf("expected DockerHubAuthed=false, got %+v", st)
+		}
+	})
+
+	t.Run("malformed DOCKER_AUTH_CONFIG surfaces error", func(t *testing.T) {
+		t.Setenv("DOCKER_AUTH_CONFIG", `{not-valid-json`)
+		pool := artifact.NewRegistryPool(artifact.ClientOptions{})
+		st := pool.LoadAuth()
+		if st.Err == nil {
+			t.Fatalf("expected parse error for malformed DOCKER_AUTH_CONFIG, got %+v", st)
+		}
+	})
+}
