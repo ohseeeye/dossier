@@ -10,7 +10,7 @@ import (
 )
 
 func TestRenderMarkdownRelativeLinksAndMermaid(t *testing.T) {
-	md := []byte("# Docs\n\nSee [Architecture](./arch.md#overview) and [External](https://example.com).\n\n![Logo](../assets/logo.png)\n\n```mermaid\ngraph LR\n  A --> B\n```\n")
+	md := []byte("# Docs\n\nSee [Architecture](./arch.md#overview), [Section](#docs), [External](https://example.com), and https://spam.example.org/backlink.\n\n![Logo](../assets/logo.png)\n\n```mermaid\ngraph LR\n  A --> B\n```\n")
 
 	res, err := render.RenderMarkdown(md, "docs/index.md", "/ghcr.io/me/repo:v1/-", "/_raw/ghcr.io/me/repo:v1/-")
 	if err != nil {
@@ -19,11 +19,17 @@ func TestRenderMarkdownRelativeLinksAndMermaid(t *testing.T) {
 	if !res.HasMermaid {
 		t.Fatal("expected HasMermaid to be true")
 	}
-	if !strings.Contains(res.HTML, `href="/ghcr.io/me/repo:v1/-/docs/arch.md#overview"`) {
-		t.Fatalf("relative markdown link not rewritten properly:\n%s", res.HTML)
+	if !strings.Contains(res.HTML, `<a href="/ghcr.io/me/repo:v1/-/docs/arch.md#overview">Architecture</a>`) {
+		t.Fatalf("relative markdown link not rewritten properly (and should not have ugc rel):\n%s", res.HTML)
 	}
-	if !strings.Contains(res.HTML, `href="https://example.com"`) {
-		t.Fatalf("external link should be preserved:\n%s", res.HTML)
+	if !strings.Contains(res.HTML, `<a href="#docs">Section</a>`) {
+		t.Fatalf("anchor link should not have ugc rel:\n%s", res.HTML)
+	}
+	if !strings.Contains(res.HTML, `<a href="https://example.com" rel="ugc nofollow noopener noreferrer">External</a>`) {
+		t.Fatalf("external link should include rel=\"ugc nofollow noopener noreferrer\":\n%s", res.HTML)
+	}
+	if !strings.Contains(res.HTML, `<a href="https://spam.example.org/backlink" rel="ugc nofollow noopener noreferrer">https://spam.example.org/backlink</a>`) {
+		t.Fatalf("autolinked external URL should include rel=\"ugc nofollow noopener noreferrer\":\n%s", res.HTML)
 	}
 	if !strings.Contains(res.HTML, `src="/_raw/ghcr.io/me/repo:v1/-/assets/logo.png"`) {
 		t.Fatalf("relative image not rewritten to raw base:\n%s", res.HTML)
@@ -57,6 +63,18 @@ func TestRenderEngineHTMLIframeAndMermaid(t *testing.T) {
 	}
 	if !strings.Contains(out, `src="/_raw/ghcr.io/me/app:v1/-/index.html"`) {
 		t.Fatalf("expected raw iframe src:\n%s", out)
+	}
+	if !strings.Contains(out, `<meta name="robots" content="noindex, nofollow, noarchive, nosnippet">`) {
+		t.Fatalf("expected noindex robots meta tag in rendered artifact layout:\n%s", out)
+	}
+
+	// Home page stays indexable (no noindex meta tag).
+	var homeBuf bytes.Buffer
+	if err := eng.RenderHome(&homeBuf, ""); err != nil {
+		t.Fatalf("RenderHome: %v", err)
+	}
+	if strings.Contains(homeBuf.String(), `name="robots"`) {
+		t.Fatalf("home page should remain indexable without noindex meta tag")
 	}
 
 	// Standalone Mermaid artifact includes mermaid ESM script.

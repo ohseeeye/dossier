@@ -24,6 +24,7 @@ const (
 	maxInlineRenderSize     = 8 << 20 // 8 MiB cap for Markdown/Mermaid/Code inline rendering
 	defaultTagTTL           = 60 * time.Second
 	defaultMaxCachedBundles = 64
+	artifactRobotsTag       = "noindex, nofollow, noarchive, nosnippet"
 )
 
 // Config configures the dossier HTTP viewer server.
@@ -174,7 +175,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
 		if r.Method == http.MethodGet {
-			_, _ = io.WriteString(w, "User-agent: *\nDisallow: /\n")
+			if s.rawHost != "" && strings.ToLower(strings.TrimSpace(r.Host)) == s.rawHost {
+				_, _ = io.WriteString(w, "User-agent: *\nDisallow: /\n")
+			} else {
+				// Allow crawlers to fetch "/" (indexable) and artifact viewer URLs
+				// so they observe the X-Robots-Tag: noindex, nofollow header and
+				// drop any externally linked artifact URLs from search indexes.
+				// Disallow raw/internal endpoints to save crawl budget.
+				_, _ = io.WriteString(w, "User-agent: *\nAllow: /\nDisallow: /_raw/\nDisallow: /_local/\nDisallow: /_healthz\n")
+			}
 		}
 		return
 	}
@@ -224,6 +233,7 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLocalView(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("X-Robots-Tag", artifactRobotsTag)
 	if s.localPath == "" {
 		http.NotFound(w, r)
 		return
@@ -240,6 +250,7 @@ func (s *Server) handleLocalView(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLocalRaw(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("X-Robots-Tag", artifactRobotsTag)
 	if s.localPath == "" {
 		http.NotFound(w, r)
 		return
@@ -256,6 +267,7 @@ func (s *Server) handleLocalRaw(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleOCIView(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("X-Robots-Tag", artifactRobotsTag)
 	trimmed := strings.TrimPrefix(r.URL.Path, "/")
 	refStr, filePath, hasDelim := splitRefAndPath(trimmed)
 
@@ -302,6 +314,7 @@ func (s *Server) handleOCIView(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleOCIRaw(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("X-Robots-Tag", artifactRobotsTag)
 	trimmed := strings.TrimPrefix(r.URL.Path, "/_raw/")
 	refStr, filePath, _ := splitRefAndPath(trimmed)
 

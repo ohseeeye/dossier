@@ -539,22 +539,27 @@ func TestHostlessRefDefaultsToDockerHub(t *testing.T) {
 		}
 	}
 
-	// Tagless/digestless path returns 400 rather than querying registry.
-	if rec := get(h, "/jscarter3/dossier"); rec.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 when tag and digest are both missing, got %d", rec.Code)
+	// Tagless/digestless path returns 400 with X-Robots-Tag rather than querying registry.
+	if rec := get(h, "/jscarter3/dossier"); rec.Code != http.StatusBadRequest || rec.Header().Get("X-Robots-Tag") != "noindex, nofollow, noarchive, nosnippet" {
+		t.Fatalf("expected 400 with X-Robots-Tag when tag and digest are both missing, got %d %q", rec.Code, rec.Header().Get("X-Robots-Tag"))
 	}
 
-	// robots.txt disallows crawling cleanly.
-	if rec := get(h, "/robots.txt"); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Disallow: /") {
-		t.Fatalf("unexpected /robots.txt response: %d %q", rec.Code, rec.Body.String())
+	// robots.txt allows "/" and artifact viewer paths (so crawlers observe X-Robots-Tag: noindex)
+	// while disallowing /_raw/, /_local/, and /_healthz.
+	robotsRec := get(h, "/robots.txt")
+	if robotsRec.Code != http.StatusOK ||
+		!strings.Contains(robotsRec.Body.String(), "Allow: /\n") ||
+		!strings.Contains(robotsRec.Body.String(), "Disallow: /_raw/\n") {
+		t.Fatalf("unexpected /robots.txt response: %d %q", robotsRec.Code, robotsRec.Body.String())
 	}
 
-	// Home page includes project description, embedded logo, and GitHub repo link.
+	// Home page stays indexable (no X-Robots-Tag) and includes description, logo, and GitHub link.
 	homeRec := get(h, "/")
 	if homeRec.Code != http.StatusOK ||
+		homeRec.Header().Get("X-Robots-Tag") != "" ||
 		!strings.Contains(homeRec.Body.String(), "https://github.com/ohseeeye/dossier") ||
 		!strings.Contains(homeRec.Body.String(), "/_assets/logo.svg") {
-		t.Fatalf("expected home page with GitHub link and logo, got %d", homeRec.Code)
+		t.Fatalf("expected indexable home page with GitHub link and logo, got %d X-Robots-Tag=%q", homeRec.Code, homeRec.Header().Get("X-Robots-Tag"))
 	}
 
 	// Favicon and logo asset routes return SVG.
@@ -653,6 +658,9 @@ func TestTaggedMultiFilePullCountAndCaching(t *testing.T) {
 		rec := get(h, p)
 		if rec.Code != http.StatusOK && rec.Code != http.StatusFound {
 			t.Fatalf("GET %s returned %d: %s", p, rec.Code, rec.Body.String())
+		}
+		if got := rec.Header().Get("X-Robots-Tag"); got != "noindex, nofollow, noarchive, nosnippet" {
+			t.Fatalf("GET %s missing expected X-Robots-Tag, got %q", p, got)
 		}
 	}
 

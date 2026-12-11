@@ -75,6 +75,8 @@ type relativeLinkTransformer struct {
 	rawBase    string
 }
 
+var externalLinkRel = []byte("ugc nofollow noopener noreferrer")
+
 func (t *relativeLinkTransformer) Transform(node *ast.Document, _ text.Reader, _ parser.Context) {
 	_ = ast.Walk(node, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering {
@@ -86,12 +88,34 @@ func (t *relativeLinkTransformer) Transform(node *ast.Document, _ text.Reader, _
 				v.Destination = []byte(rewritten)
 			}
 		case *ast.Link:
-			if rewritten, ok := t.rewriteDest(string(v.Destination), t.viewBase); ok {
+			dest := string(v.Destination)
+			if rewritten, ok := t.rewriteDest(dest, t.viewBase); ok {
 				v.Destination = []byte(rewritten)
+			} else if isExternalDest(dest) {
+				v.SetAttributeString("rel", externalLinkRel)
+			}
+		case *ast.AutoLink:
+			if v.AutoLinkType == ast.AutoLinkURL {
+				v.SetAttributeString("rel", externalLinkRel)
 			}
 		}
 		return ast.WalkContinue, nil
 	})
+}
+
+func isExternalDest(dest string) bool {
+	dest = strings.TrimSpace(dest)
+	if dest == "" || strings.HasPrefix(dest, "#") {
+		return false
+	}
+	if strings.HasPrefix(dest, "//") {
+		return true
+	}
+	u, err := url.Parse(dest)
+	if err != nil {
+		return false
+	}
+	return u.Scheme != "" || u.Host != ""
 }
 
 func (t *relativeLinkTransformer) rewriteDest(dest, base string) (string, bool) {
