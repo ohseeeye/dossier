@@ -2,8 +2,10 @@ package artifact
 
 import (
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 
@@ -45,6 +47,14 @@ type ClientOptions struct {
 	CustomRegistry func(host string) (oci.Registry, error)
 }
 
+// AuthStatus describes how registry authentication was initialized without
+// exposing any credential values.
+type AuthStatus struct {
+	Source          string // e.g. "DOCKER_AUTH_CONFIG", "docker config file", "custom", or "none"
+	DockerHubAuthed bool
+	Err             error
+}
+
 // RegistryPool lazily creates and reuses OCI registry clients per host,
 // wiring Docker credential stores (ociauth) and optional read-through caching.
 type RegistryPool struct {
@@ -53,6 +63,7 @@ type RegistryPool struct {
 	mu         sync.Mutex
 	authConfig ociauth.Config
 	authLoaded bool
+	authStatus AuthStatus
 	registries map[string]oci.Registry
 }
 
@@ -62,6 +73,68 @@ func NewRegistryPool(opts ClientOptions) *RegistryPool {
 		opts:       opts,
 		registries: make(map[string]oci.Registry),
 	}
+}
+
+// LoadAuth eagerly initializes registry authentication credentials and returns
+// a non-sensitive diagnostic summary suitable for startup logging.
+func (p *RegistryPool) LoadAuth() AuthStatus {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.ensureAuthLocked()
+	return p.authStatus
+}
+
+func (p *RegistryPool) ensureAuthLocked() {
+	if p.authLoaded {
+		return
+	}
+	p.authLoaded = true
+
+	if p.opts.AuthConfig != nil {
+		p.authConfig = p.opts.AuthConfig
+		p.authStatus = AuthStatus{
+			Source:          "custom",
+			DockerHubAuthed: hasDockerHubCreds(p.authConfig),
+		}
+		return
+	}
+
+	source := "docker config file"
+	if strings.TrimSpace(os.Getenv("DOCKER_AUTH_CONFIG")) != "" {
+		source = "DOCKER_AUTH_CONFIG"
+	}
+
+	cf, err := ociauth.Load(nil)
+	if err != nil {
+		p.authStatus = AuthStatus{
+			Source: source,
+			Err:    err,
+		}
+		slog.Warn("failed to load registry auth config; falling back to anonymous pulls",
+			"source", source,
+			"error", err,
+		)
+		return
+	}
+
+	p.authConfig = dockerHubFallbackConfig{Config: cf}
+	p.authStatus = AuthStatus{
+		Source:          source,
+		DockerHubAuthed: hasDockerHubCreds(p.authConfig),
+	}
+}
+
+func hasDockerHubCreds(cfg ociauth.Config) bool {
+	if cfg == nil {
+		return false
+	}
+	var zero ociauth.ConfigEntry
+	for _, h := range dockerhub.Hosts() {
+		if entry, err := cfg.EntryForRegistry(h); err == nil && entry != zero {
+			return true
+		}
+	}
+	return false
 }
 
 // ForHost returns an oci.Registry client configured for host.
@@ -86,17 +159,7 @@ func (p *RegistryPool) ForHost(host string) (oci.Registry, error) {
 		return nil, fmt.Errorf("%w: %s", ErrBlockedAddress, host)
 	}
 
-	if !p.authLoaded {
-		if p.opts.AuthConfig != nil {
-			p.authConfig = p.opts.AuthConfig
-		} else {
-			cf, err := ociauth.Load(nil)
-			if err == nil {
-				p.authConfig = dockerHubFallbackConfig{Config: cf}
-			}
-		}
-		p.authLoaded = true
-	}
+	p.ensureAuthLocked()
 
 	baseRT := p.opts.BaseTransport
 	if p.opts.BlockPrivateIPs {
