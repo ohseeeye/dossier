@@ -259,3 +259,51 @@ func TestRegistryPoolLoadAuth(t *testing.T) {
 		}
 	})
 }
+
+func TestFetchManifestDockerHubUsesOCISpecEndpoints(t *testing.T) {
+	ctx := context.Background()
+	ociSrv, err := ociserver.New(ocimem.New(), nil)
+	if err != nil {
+		t.Fatalf("ociserver.New: %v", err)
+	}
+	pool := artifact.NewRegistryPool(artifact.ClientOptions{
+		Insecure:      true,
+		NoCache:       true,
+		BaseTransport: handlerTransport{h: ociSrv},
+	})
+	reg, err := pool.ForHost("docker.io")
+	if err != nil {
+		t.Fatalf("ForHost: %v", err)
+	}
+
+	srcDir := t.TempDir()
+	docPath := filepath.Join(srcDir, "note.md")
+	if err := os.WriteFile(docPath, []byte("# Hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	tagRef, err := artifact.ParseRef("ohseeeye/dossier:v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pushRes, err := artifact.Push(ctx, reg, docPath, tagRef, artifact.PushOptions{})
+	if err != nil {
+		t.Fatalf("Push: %v", err)
+	}
+
+	if _, desc, err := artifact.FetchManifest(ctx, reg, tagRef); err != nil {
+		t.Fatalf("FetchManifest by tag: %v", err)
+	} else if desc.Digest != pushRes.Digest {
+		t.Fatalf("tag digest mismatch: got %s, want %s", desc.Digest, pushRes.Digest)
+	}
+
+	digestRef, err := artifact.ParseRef(pushRes.DigestRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, desc, err := artifact.FetchManifest(ctx, reg, digestRef); err != nil {
+		t.Fatalf("FetchManifest by digest: %v", err)
+	} else if desc.Digest != pushRes.Digest {
+		t.Fatalf("digest mismatch: got %s, want %s", desc.Digest, pushRes.Digest)
+	}
+}
