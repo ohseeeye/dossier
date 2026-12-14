@@ -228,6 +228,8 @@ task docker:push    # build & push linux/amd64 image using IMAGE from .env
 ### Single-Domain Mode (Default)
 Leave `DOSSIER_UI_ORIGIN` and `DOSSIER_RAW_ORIGIN` unset. The container binds `:$PORT` (`8080`), enables `DOSSIER_BLOCK_PRIVATE_IPS=true`, and serves hardened single-domain views with HTTP `CSP: sandbox`.
 
+You can also deploy the single-domain server in one click with [ZopDay](https://zop.dev/zopday/app/deploy?repo=https://github.com/ohseeeye/dossier&name=dossier&port=8080&utm_source=github&utm_medium=one_click&utm_content=dossier), to managed ZopCloud or to your own AWS or GCP account. ZopDay builds the `Dockerfile` from this repository; leave `DOSSIER_UI_ORIGIN`, `DOSSIER_RAW_ORIGIN` and `DOCKER_AUTH_CONFIG` unset, as above.
+
 ### Two-Domain Split-Origin Mode (Recommended for Public Hosting)
 Map two static custom domains to the same Cloud Run service (e.g. `dossier.example.com` for the UI and `dossier-content.net` for `/_raw/`) and set:
 
