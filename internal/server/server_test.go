@@ -501,7 +501,7 @@ func TestHostlessRefDefaultsToDockerHub(t *testing.T) {
 		Insecure:      true,
 		BaseTransport: handlerTransport{h: ociSrv},
 	})
-	reg, err := pool.ForHost("foo.bar")
+	reg, err := pool.ForHost("docker.io")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -512,7 +512,7 @@ func TestHostlessRefDefaultsToDockerHub(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ref, err := artifact.ParseRefWithDefault("jscarter3/dossier:mermaid", "foo.bar")
+	ref, err := artifact.ParseRef("jscarter3/dossier:mermaid")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -520,7 +520,7 @@ func TestHostlessRefDefaultsToDockerHub(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	h, err := server.New(server.Config{Pool: pool, DefaultRegistry: "foo.bar"})
+	h, err := server.New(server.Config{Pool: pool})
 	if err != nil {
 		t.Fatal(err)
 	}

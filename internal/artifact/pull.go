@@ -13,7 +13,6 @@ import (
 	"strings"
 
 	"github.com/ohseeeye/oci"
-	"github.com/ohseeeye/oci/pkg/dockerhub"
 	"github.com/ohseeeye/oci/pkg/ociref"
 )
 
@@ -34,23 +33,13 @@ func FetchManifest(ctx context.Context, reg oci.Registry, ref ociref.Reference) 
 	}
 
 	var (
-		br   oci.BlobReader
-		err  error
-		dgst oci.Digest
+		br  oci.BlobReader
+		err error
 	)
 	if ref.Digest != "" {
-		dgst = ref.Digest
+		br, err = reg.GetManifest(ctx, ref.Repository, ref.Digest)
 	} else {
-		desc, err := reg.ResolveTag(ctx, ref.Repository, ref.Tag)
-		if err != nil {
-			return nil, oci.Descriptor{}, fmt.Errorf("resolving tag for %s: %w", ref, err)
-		}
-		dgst = desc.Digest
-	}
-	if dockerhub.IsHost(ref.Host) {
-		br, err = reg.GetBlob(ctx, ref.Repository, dgst)
-	} else {
-		br, err = reg.GetManifest(ctx, ref.Repository, dgst)
+		br, err = reg.GetTag(ctx, ref.Repository, ref.Tag)
 	}
 	if err != nil {
 		return nil, oci.Descriptor{}, fmt.Errorf("fetch manifest for %s: %w", ref, err)
