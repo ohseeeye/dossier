@@ -97,7 +97,7 @@ dossier version
 dossier --help
 ```
 
-*(Server container images are also published on tagged releases to `ghcr.io/ohseeeye/dossier:latest`.)*
+*(Server container images are also published on tagged releases to `ohseeeye/dossier:latest` on Docker Hub.)*
 
 ### 2. Configure defaults (`~/.config/dossier/config.json` & ENV)
 

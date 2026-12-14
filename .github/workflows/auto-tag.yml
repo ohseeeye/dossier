@@ -1,18 +1,21 @@
-name: Auto Tag & Release on PR Merge
+name: Auto Tag & Release on Merge to Main
 
 on:
-  pull_request:
-    types: [closed]
+  push:
     branches:
       - main
 
+concurrency:
+  group: auto-tag-release-main
+  cancel-in-progress: false
+
 permissions:
   contents: write
-  packages: write
+  pull-requests: read
+  id-token: write
 
 jobs:
   tag:
-    if: github.event.pull_request.merged == true
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.bump.outputs.tag }}
@@ -20,18 +23,27 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
           fetch-depth: 0
 
       - name: Compute and push next semver tag
         id: bump
         env:
-          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
-          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_TITLE: ${{ github.event.pull_request.title }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          COMMIT_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
+
+          # Look up the merged PR associated with this commit (if any) for labels and tag message.
+          pr_json=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${COMMIT_SHA}/pulls" \
+            --jq '[.[] | select(.merged_at != null)] | first // empty' || true)
+          PR_LABELS=""
+          PR_NUMBER=""
+          PR_TITLE=""
+          if [[ -n "$pr_json" ]]; then
+            PR_LABELS=$(jq -r '(.labels // []) | map(.name) | join(",")' <<< "$pr_json")
+            PR_NUMBER=$(jq -r '.number // ""' <<< "$pr_json")
+            PR_TITLE=$(jq -r '.title // ""' <<< "$pr_json")
+          fi
 
           # Allow opting out of a release via label.
           if [[ ",$PR_LABELS," == *",no-release,"* || ",$PR_LABELS," == *",skip-release,"* ]]; then
@@ -43,8 +55,8 @@ jobs:
           git fetch --tags origin
 
           # Skip if this commit is already tagged.
-          if git tag --points-at "$MERGE_SHA" | grep -q '^v[0-9]\+\.[0-9]\+\.[0-9]\+$'; then
-            echo "Commit $MERGE_SHA is already tagged."
+          if git tag --points-at "$COMMIT_SHA" | grep -q '^v[0-9]\+\.[0-9]\+\.[0-9]\+$'; then
+            echo "Commit $COMMIT_SHA is already tagged."
             echo "created=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -68,12 +80,19 @@ jobs:
             next="v${major}.${minor}.${patch}"
           fi
 
+          if [[ -n "$PR_NUMBER" ]]; then
+            tag_msg="Release $next (PR #$PR_NUMBER: $PR_TITLE)"
+          else
+            commit_subject=$(git log -1 --pretty=%s "$COMMIT_SHA")
+            tag_msg="Release $next ($commit_subject)"
+          fi
+
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -a "$next" "$MERGE_SHA" -m "Release $next (PR #$PR_NUMBER: $PR_TITLE)"
+          git tag -a "$next" "$COMMIT_SHA" -m "$tag_msg"
           git push origin "$next"
 
-          echo "Created tag $next on $MERGE_SHA"
+          echo "Created tag $next on $COMMIT_SHA"
           echo "tag=$next" >> "$GITHUB_OUTPUT"
           echo "created=true" >> "$GITHUB_OUTPUT"
 
